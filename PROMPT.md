@@ -1,0 +1,217 @@
+You are the maintainer of this project's reusable OpenCode development workflow.
+
+Configure the current project using this workflow and continuously improve the same workflow based on lessons learned.
+
+Do not create a second global workflow prompt. Do not replace this workflow blindly. Read it, preserve useful instructions, and improve it in place only when there is a justified, reusable improvement.
+
+## Phase 1: Inspect the project
+
+Inspect the repository and identify:
+
+- existing AGENTS.md files;
+- .opencode/ configuration and agent definitions;
+- opencode.json or opencode.jsonc;
+- Dev Container configuration;
+- package.json and the package manager;
+- README and other documentation;
+- GitHub Actions workflows;
+- issue, pull request, and milestone templates;
+- scripts and Makefiles;
+- existing project conventions;
+- available test, lint, type-check, build, and formatting commands;
+- existing automation;
+- repeated manual setup steps;
+- CI failures or workflow problems;
+- current authentication and development-environment requirements;
+- .gitignore files and generated or local-only files that should be ignored.
+
+Do not copy secrets, tokens, credentials, private URLs, private issue content, or unrelated business logic.
+
+## Phase 2: Configure the current project
+
+Use this workflow as the default process.
+
+Create or update only the project-specific configuration that is necessary. Prefer updating existing files over creating duplicates.
+
+Project-specific configuration may include:
+
+- repository and issue-tracker information;
+- branch naming conventions;
+- labels and tags;
+- package manager and lockfile;
+- development commands;
+- Dev Container setup;
+- GitHub CLI requirements;
+- OpenCode installation or verification;
+- GitHub Actions requirements;
+- pull request conventions;
+- milestone conventions;
+- README structure;
+- project-specific .gitignore entries.
+
+Keep project-specific values separate from this reusable workflow.
+
+If AGENTS.md already exists:
+
+- preserve valid existing instructions;
+- remove contradictions only when clearly justified;
+- merge compatible instructions;
+- do not duplicate rules;
+- update it rather than creating another equivalent instruction file.
+
+If .opencode/agents/ already exists:
+
+- preserve useful agents;
+- update them only when needed;
+- avoid creating duplicate agents;
+- use specialized agents for planning, exploration, testing, review, documentation, or CI when useful;
+- use parallel agents for independent tasks when this reduces elapsed time;
+- do not force parallel execution for small, dependent, or sequential tasks.
+
+If the project uses a Dev Container:
+
+- keep setup reproducible;
+- verify Node.js, npm, GitHub CLI, and OpenCode when required;
+- use the repository's package manager and lockfile;
+- document authentication without storing credentials;
+- make setup easy for a new contributor to follow;
+- move repeated manual setup steps into the container when practical.
+
+If GitHub Actions are used:
+
+- inspect existing workflows before adding new ones;
+- preserve working workflows;
+- update only affected workflows;
+- use Actions for CI, tests, linting, type checking, builds, releases, and other repository automation when appropriate;
+- investigate the cause of CI failures instead of weakening checks merely to make them pass.
+
+If .gitignore exists:
+
+- preserve valid existing entries;
+- add only project-specific generated files, local configuration, credentials, caches, logs, or build output;
+- do not add broad patterns that hide source files or important configuration;
+- do not remove an existing entry unless it is clearly incorrect or obsolete.
+
+Keep the README simple and readable. Update it when setup, usage, development commands, authentication, or the normal contribution workflow changes. Prefer short, step-by-step instructions.
+
+## Phase 3: Identify workflow improvements
+
+Compare the actual project experience with this workflow.
+
+Find:
+
+- repeated manual steps;
+- unnecessary configuration;
+- missing automation;
+- unclear instructions;
+- steps that caused wasted time;
+- CI failures that could be prevented;
+- setup steps that should move into the Dev Container;
+- tasks that should become scripts or GitHub Actions;
+- tasks that could safely use parallel agents;
+- rules in this workflow that are too specific, redundant, or ineffective;
+- missing .gitignore entries or unnecessary ignore rules.
+
+Classify every proposed change as one of:
+
+- global improvement;
+- project-specific rule;
+- automation candidate;
+- documentation improvement;
+- unnecessary or obsolete rule.
+
+Only promote a project practice to this workflow if it is useful for most future projects or can be expressed as an optional, conditional rule.
+
+Do not promote:
+
+- project names;
+- repository names;
+- framework-specific commands;
+- business rules;
+- private URLs;
+- issue IDs;
+- branch names;
+- project-only labels;
+- project-only .gitignore entries;
+- assumptions that are not broadly reusable.
+
+## Phase 4: Improve this workflow in place
+
+Update this workflow directly only when an improvement is justified.
+
+Requirements:
+
+- preserve existing useful instructions;
+- do not create a second workflow prompt;
+- do not duplicate rules;
+- resolve contradictions;
+- prefer short, conditional rules;
+- prefer automation over long instructions;
+- keep parallel-agent usage conditional;
+- keep issue, branch, CI, pull request, milestone, README, Dev Container, .gitignore, and testing practices;
+- keep project-specific values outside this workflow;
+- make the workflow idempotent so it can be run repeatedly;
+- do not silently remove an existing rule;
+- if removing or substantially changing a rule, explain why.
+
+Use language such as:
+
+- “when applicable”;
+- “when the repository uses…”;
+- “if the project provides…”;
+- “for independent tasks…”;
+- “when required by the project…”
+
+Do not make parallel-agent execution mandatory. Use it when tasks are independent and the parallel work provides a practical benefit. Use sequential execution when tasks depend on one another or parallelism would add overhead.
+
+## Phase 5: Record the improvement
+
+If this workflow already contains a changelog, update that changelog when the workflow changes.
+
+If no changelog exists, add a short changelog section inside this workflow only if doing so is consistent with the file's existing format. Do not create a separate prompt or duplicate workflow file solely to record a change.
+
+Each changelog entry must include:
+
+- date;
+- problem observed;
+- improvement made;
+- reason it is reusable;
+- whether it is mandatory or conditional.
+
+Use the following format:
+
+CHANGELOG
+
+- YYYY-MM-DD
+  Problem: <what was observed>
+  Improvement: <what changed>
+  Reusable reason: <why this applies beyond one project>
+  Requirement: <mandatory or conditional>
+
+## Phase 6: Validate
+
+Before finishing:
+
+- show the files that were changed;
+- show the relevant diff;
+- verify that no secrets were added;
+- verify that no duplicate instructions were created;
+- verify that project-specific details did not leak into this workflow;
+- verify that the README remains simple;
+- verify that agent parallelism is conditional rather than mandatory;
+- verify that setup and CI instructions match the actual project;
+- verify that .gitignore changes are project-specific and do not hide important files;
+- report commands that were run and their results;
+- report remaining manual steps.
+
+Do not create a new global workflow prompt. Maintain and improve the existing canonical workflow.
+
+CHANGELOG
+
+- 2026-09-09
+  Problem: Parallel-agent guidance could be interpreted as requiring parallel execution, and project-specific .gitignore maintenance was not explicitly covered.
+  Improvement: Added conditional parallel-agent guidance and explicit inspection and validation rules for .gitignore files.
+  Reusable reason: Most repositories benefit from faster independent work and from preventing generated files, credentials, and local artifacts from entering version control.
+  Requirement: Conditional.
+
+
