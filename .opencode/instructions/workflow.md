@@ -9,8 +9,9 @@ the issue and PR assigned, labeled, linked, and commented at each milestone.
 
 - **Assignee**: configure per project (see `ASSIGNEE` in your project's AGENTS.md)
 - **Labels**: match the commit type (see table below)
+- **Milestones**: every issue must be assigned to a milestone (see "Milestone conventions" below)
 - **Comments**: post at every milestone (see "Comment milestones" below)
-- **Linking**: every PR references its issue (`Closes #N`), and branch names are derived from the work
+- **Linking**: every PR references its issue (`Closes #N`), and branch names include the issue number
 
 ### Label mapping (commit type → GitHub label)
 
@@ -27,18 +28,29 @@ the issue and PR assigned, labeled, linked, and commented at each milestone.
 > If the label does not exist on the repo, create it first:
 > `gh label create <name> --color <hex> --description "<description>"`
 
+### Milestone conventions
+
+- Every issue MUST be assigned to a milestone before work begins
+- Milestones represent releases or sprint iterations
+- Use `gh issue edit <number> --milestone "<milestone-name>"`
+- When creating issues, assign to the current active milestone
+- Track milestone progress on the GitHub Milestones page
+
 ### Comment milestones
 
 Post these comments automatically — no user prompting required:
 
 | # | Milestone | Target | Template |
 |---|-----------|--------|----------|
-| 1 | Issue created | issue | `Starting work on this` |
+| 1 | Issue created | issue | `Starting work on this — Milestone: <milestone>` |
 | 2 | PR opened | issue | `PR opened: #<pr-number>` |
 | 3 | PR opened | PR | Summary of changes + `Closes #<issue-number>` |
-| 4 | CI passed | issue | `CI passed — ready to merge` |
-| 5 | Merged | issue | `Merged in <commit-sha>` |
-| 6 | Merged | PR | `Merged — thanks!` |
+| 4 | Merged to dev | issue | `Merged into dev — ready for release` |
+| 5 | Merged to dev | PR | `Merged into dev — thanks!` |
+| 6 | dev → main PR opened | issue | `Release PR opened: #<pr-number>` |
+| 7 | CI passed | issue | `CI passed — ready to merge to main` |
+| 8 | Merged to main | issue | `Released in <commit-sha>` |
+| 9 | Merged to main | PR | `Released — thanks!` |
 
 ### 1. Plan
 
@@ -50,30 +62,32 @@ Post these comments automatically — no user prompting required:
     --title "<type>: <short description>" \
     --body "<problem statement / acceptance criteria>" \
     --label "<label per mapping table>" \
-    --assignee <assignee>
+    --assignee <assignee> \
+    --milestone "<milestone-name>"
   ```
-- **Comment on the issue**: `gh issue comment <issue-number> --body "Starting work on this"`
+- **Comment on the issue**: `gh issue comment <issue-number> --body "Starting work on this — Milestone: <milestone>"`
 - Output: Goal, Files to modify, Dependencies, Risks, Steps
 - Get user approval before proceeding to implementation
 
 ### 2. Branch
 
-- Always start from an up-to-date main:
+- Always start from an up-to-date `dev`:
   ```bash
-  git checkout main
-  git pull origin main
-  git checkout -b <type>/<short-description>
+  git checkout dev
+  git pull origin dev
+  git checkout -b <type>/<issue-number>-<slug>
   ```
 - Branch types: `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `ci/`
-- Example: `feat/document-chunking`, `fix/auth-token-expiry`
-- The branch implements exactly the issue created in step 1
+- Examples: `feat/42-skill-timeout`, `fix/17-voice-io-error`, `refactor/31-schema-validation`
+- The branch implements the issue created in step 1 (or multiple related issues)
 
-### One feature per pull request
+### PR scope
 
-- Each branch/PR MUST implement exactly ONE feature, fix, or refactor.
-- Do NOT bundle multiple unrelated changes into a single branch/PR.
-- If additional issues are discovered while implementing, create a separate issue, branch and PR for each one instead of folding them into the current change.
-- Tests for the feature being implemented belong in the same PR as the feature.
+- Each branch should implement related changes (one or more related issues).
+- PRs CAN merge multiple related issues (e.g., two bugs in the same module).
+- Do NOT bundle unrelated changes into a single branch/PR.
+- If additional issues are discovered while implementing, create a separate issue and branch.
+- Tests for the features being implemented belong in the same PR.
 
 ### 3. Implement
 
@@ -87,15 +101,13 @@ Post these comments automatically — no user prompting required:
 - Include a body for non-trivial changes (what and why)
 - Do NOT create issues/PRs from subagents — that responsibility stays with the primary agent
 
-### 4. Test
+### 4. Test (local only — CI does not run on feature branches)
 
-- Run backend tests (when applicable): `<backend-test-command>`
-- Run backend lint (when applicable): `<backend-lint-command>`
-- Run frontend lint (when applicable): `<frontend-lint-command>`
-- Run frontend build (when applicable): `<frontend-build-command>`
-- Verify no regressions before opening a PR
+- Run all checks: `make check` (or project-specific commands in AGENTS.md)
+- Verify no regressions before pushing
+- CI only validates on `dev` → `main` PRs — local testing is your gate
 
-### 5. Push & PR
+### 5. Push & PR (feature branch → dev)
 
 ```bash
 git push origin <branch>
@@ -103,42 +115,65 @@ gh pr create \
   --title "<type>: <description>" \
   --body "<template>" \
   --label "<label per mapping table>" \
-  --assignee <assignee>
+  --assignee <assignee> \
+  --base dev
 ```
 
 - Fill out the PR template completely (`.github/pull_request_template.md`)
 - Link the issue created in step 1: `Closes #<issue-number>`
 - **Comment on the issue**: `gh issue comment <issue-number> --body "PR opened: #<pr-number>"`
-- Work only in feature branches — never push directly to main
+- Work only in feature branches — never push directly to `dev` or `main`
 
-### 6. Review & Merge
+### 6. Review & Merge (feature branch → dev)
 
-- Verify CI checks pass (green)
-- **Comment on the issue**: `gh issue comment <issue-number> --body "CI passed — ready to merge"`
 - Self-review the diff for bugs, security, and regressions
 - Only merge when explicitly instructed
 - Prefer squash merge, then delete the branch:
   ```bash
   gh pr merge <number> --squash --delete-branch
   ```
-- After merging (the issue auto-closes via `Closes #N`):
-  - **Comment on the issue**: `gh issue comment <issue-number> --body "Merged in <commit-sha>"`
-  - **Comment on the PR**: `gh pr comment <number> --body "Merged — thanks!"`
+- After merging to `dev`:
+  - **Comment on the issue**: `gh issue comment <issue-number> --body "Merged into dev — ready for release"`
+  - **Comment on the PR**: `gh pr comment <number> --body "Merged into dev — thanks!"`
 - If a PR/branch is not necessary, close it with a comment explaining why
 
-### 7. Cleanup
+### 7. Release merge (dev → main)
+
+- When all milestone issues are complete, create a PR from `dev` to `main`:
+  ```bash
+  git checkout dev
+  git pull origin dev
+  git push origin dev
+  gh pr create \
+    --title "release: <milestone-name>" \
+    --body "Release PR for milestone: <milestone-name>" \
+    --label "release" \
+    --base main
+  ```
+- CI runs automatically on this PR
+- **Comment on the issue**: `gh issue comment <issue-number> --body "Release PR opened: #<pr-number>"`
+- After CI passes:
+  - **Comment on the issue**: `gh issue comment <issue-number> --body "CI passed — ready to merge to main"`
+- Merge to `main` (squash or merge commit):
+  ```bash
+  gh pr merge <number> --squash --delete-branch
+  ```
+- After merging:
+  - **Comment on the issue**: `gh issue comment <issue-number> --body "Released in <commit-sha>"`
+  - **Comment on the PR**: `gh pr comment <number> --body "Released — thanks!"`
+
+### 8. Cleanup
 
 ```bash
-git checkout main
-git pull origin main
+git checkout dev
+git pull origin dev
 git remote prune origin
 ```
 
-- Verify clean state: only `main` remains locally and on the remote
+- Verify clean state: only `dev` remains locally and on the remote
 
 ### Environment Notes
 
-- Backend: use the repository's package manager (uv, pip, poetry, npm, etc.)
-- Frontend: use the repository's package manager (npm, yarn, pnpm)
+- Package manager: use whatever the project uses (uv, pip, poetry, npm, etc.)
 - `gh` CLI is authenticated and its credentials persist across devcontainer rebuilds
 - Never access secret files (`.env`, etc.) without explicit permission

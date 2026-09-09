@@ -1,9 +1,10 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
-    types: [labeled, synchronize]
     paths:
       - "backend/**"
       - "frontend/**"
@@ -25,9 +26,6 @@ permissions:
 jobs:
   backend-check:
     name: Backend (syntax check)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'ci')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,9 +50,6 @@ jobs:
 
   backend-test:
     name: Backend (pytest)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'ci')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,9 +74,6 @@ jobs:
 
   frontend-lint:
     name: Frontend (lint)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'ci')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,9 +95,6 @@ jobs:
 
   frontend-build:
     name: Frontend (typecheck + build)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      contains(github.event.pull_request.labels.*.name, 'ci')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
