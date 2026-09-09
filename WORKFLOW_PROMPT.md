@@ -81,7 +81,9 @@ If AGENTS.md already exists:
 - remove contradictions only when clearly justified;
 - merge compatible instructions;
 - do not duplicate rules;
-- update it rather than creating another equivalent instruction file.
+- update it rather than creating another equivalent instruction file;
+- AGENTS.md is the primary source of project-specific rules for agents — ensure it contains all workflow rules agents need (branch strategy, CI strategy, milestones, development commands, environment rules);
+- if rules are only in .opencode/instructions/workflow.md, consider whether they should also be in AGENTS.md for visibility.
 
 If instruction files exist (`.opencode/instructions/*.md`, `PROJECT_CONTEXT.md`, or similar):
 
@@ -249,6 +251,7 @@ Before finishing:
 - verify that setup and CI instructions match the actual project;
 - verify that .gitignore changes are project-specific and do not hide important files;
 - verify that AGENTS.md and instruction files do not contain outdated claims about tests, linters, or commands;
+- verify that AGENTS.md contains all necessary workflow rules for agents;
 - verify that all .gitignore files in the project were checked;
 - verify that templates, reference files, and configured projects are consistent;
 - verify that all unreplaced placeholders have been adapted;
@@ -258,6 +261,12 @@ Before finishing:
 Do not create a new global workflow prompt. Maintain and improve the existing canonical workflow.
 
 CHANGELOG
+
+- 2026-09-09
+  Problem: WORKFLOW_PROMPT.md did not explicitly state that AGENTS.md is the primary source of project-specific rules for agents, and agents may not follow workflow rules if they are only in .opencode/instructions/workflow.md.
+  Improvement: Added AGENTS.md purpose guidance to Phase 2 (primary source of rules, ensure all workflow rules are documented). Added validation check in Phase 6 to verify AGENTS.md contains all necessary rules. Updated AGENTS.md template with "Rules for Agents" section.
+  Reusable reason: Agents read AGENTS.md to understand project rules. If rules are scattered across multiple files or missing from AGENTS.md, agents may not follow the correct workflow. Centralizing rules in AGENTS.md ensures consistent agent behavior.
+  Requirement: Mandatory.
 
 - 2026-09-09
   Problem: Workflow lacked guidance on batch project configuration, template adaptation, milestone linking, PR flexibility, and workflow consistency across repos. Branch-based CI was described as conditional but is now standard.

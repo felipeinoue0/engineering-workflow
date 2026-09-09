@@ -183,3 +183,14 @@ Agent definitions live in `opencode.json` and `.opencode/agents/`:
 ### Skills
 
 - Load relevant skills when working on specific domains (e.g., API design, Docker, GitHub workflow)
+
+### Rules for Agents
+
+All workflow rules that agents must follow are documented in this file. When configuring a project, ensure AGENTS.md contains:
+
+- branch strategy and naming conventions;
+- CI strategy (which PRs trigger CI, local testing requirements);
+- milestone and issue conventions;
+- development commands (test, lint, build, format);
+- environment and secret-file rules;
+- any project-specific constraints or permissions.
