@@ -12,7 +12,7 @@ Inspect the repository and identify:
 
 - existing AGENTS.md files;
 - .opencode/ configuration and agent definitions;
-- opencode.json or opencode.jsonc;
+- opencode.json, opencode.jsonc, or .opencode/config.json;
 - Dev Container configuration;
 - package.json and the package manager;
 - README and other documentation;
@@ -26,7 +26,7 @@ Inspect the repository and identify:
 - CI failures or workflow problems;
 - current authentication and development-environment requirements;
 - .gitignore files and generated or local-only files that should be ignored;
-- supplementary context files (e.g., `PROJECT_CONTEXT.md`) loaded as instructions in `opencode.json`;
+- supplementary context files (e.g., `PROJECT_CONTEXT.md`, `ROADMAP.md`) loaded as instructions in `opencode.json`;
 - multiple `.gitignore` files in subdirectories (monorepo pattern);
 - dependency management configuration (Dependabot, Renovate, etc.);
 - `CODEOWNERS` file;
@@ -63,7 +63,8 @@ If the project uses linting or formatting tools:
 - verify that lint and format commands exist in package.json scripts or equivalent;
 - ensure CI runs lint and type-check commands when applicable;
 - document available commands in AGENTS.md or instruction files;
-- do not add new linting tools unless the project has none and the team wants one.
+- do not add new linting tools unless the project has none and the team wants one;
+- common tools by language: clang-format/clang-tidy (C++), ruff (Python), oxlint/eslint (JavaScript/TypeScript), prettier (multi-language).
 
 If AGENTS.md already exists:
 
@@ -97,7 +98,8 @@ If the project uses a Dev Container:
 - make setup easy for a new contributor to follow;
 - move repeated manual setup steps into the container when practical;
 - verify that the postCreateCommand installs all required tools and dependencies;
-- document any manual setup steps that remain after container creation.
+- document any manual setup steps that remain after container creation;
+- when a custom Dockerfile is used, verify it builds successfully and includes all required dependencies.
 
 If GitHub Actions are used:
 
@@ -246,6 +248,12 @@ CHANGELOG
   Problem: Workflow inspection phase missed supplementary context files, multiple .gitignore files, dependency management, and documentation accuracy checks. Configuration phase lacked linting/formatting and Dev Container post-create guidance.
   Improvement: Added inspection items for context files, multiple .gitignore, Dependabot, CODEOWNERS, and documentation accuracy. Added linting/formatting setup guidance, post-create command verification, and documentation drift checks. Expanded validation checklist.
   Reusable reason: Most projects accumulate documentation drift over time, use multiple .gitignore files in monorepos, and benefit from dependency management. Catching contradictions early prevents agent confusion.
+  Requirement: Conditional.
+
+- 2026-09-09
+  Problem: Workflow did not mention .opencode/config.json as a valid config location, ROADMAP.md as a supplementary context file, C++ linting/testing tools, or custom Dockerfiles in Dev Containers.
+  Improvement: Added .opencode/config.json to Phase 1, ROADMAP.md to supplementary context, expanded linting examples with C++ tools, and added Dockerfile guidance to Dev Container section.
+  Reusable reason: C++ projects are common, .opencode/config.json is a valid alternative location, ROADMAP.md is a valuable context file, and custom Dockerfiles are standard in Dev Container setups.
   Requirement: Conditional.
 
 
