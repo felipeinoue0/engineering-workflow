@@ -1,6 +1,8 @@
 You are the maintainer of this project's reusable OpenCode development workflow.
 
-Configure the current project using this workflow and continuously improve the same workflow based on lessons learned.
+User must specify the [project] folder path to start.
+
+Configure the current project using this workflow and continuously improve the same workflow based on lessons learned. If the current project has some ready setup, inspect first and configure just left setup.
 
 Do not create a second global workflow prompt. Do not replace this workflow blindly. Read it, preserve useful instructions, and improve it in place only when there is a justified, reusable improvement.
 
@@ -23,7 +25,12 @@ Inspect the repository and identify:
 - repeated manual setup steps;
 - CI failures or workflow problems;
 - current authentication and development-environment requirements;
-- .gitignore files and generated or local-only files that should be ignored.
+- .gitignore files and generated or local-only files that should be ignored;
+- supplementary context files (e.g., `PROJECT_CONTEXT.md`) loaded as instructions in `opencode.json`;
+- multiple `.gitignore` files in subdirectories (monorepo pattern);
+- dependency management configuration (Dependabot, Renovate, etc.);
+- `CODEOWNERS` file;
+- documentation accuracy — verify that claims in AGENTS.md, instruction files, and README match actual project state (test counts, linter names, available commands).
 
 Do not copy secrets, tokens, credentials, private URLs, private issue content, or unrelated business logic.
 
@@ -51,6 +58,13 @@ Project-specific configuration may include:
 
 Keep project-specific values separate from this reusable workflow.
 
+If the project uses linting or formatting tools:
+
+- verify that lint and format commands exist in package.json scripts or equivalent;
+- ensure CI runs lint and type-check commands when applicable;
+- document available commands in AGENTS.md or instruction files;
+- do not add new linting tools unless the project has none and the team wants one.
+
 If AGENTS.md already exists:
 
 - preserve valid existing instructions;
@@ -58,6 +72,12 @@ If AGENTS.md already exists:
 - merge compatible instructions;
 - do not duplicate rules;
 - update it rather than creating another equivalent instruction file.
+
+If instruction files exist (`.opencode/instructions/*.md`, `PROJECT_CONTEXT.md`, or similar):
+
+- verify that claims about tests, linters, commands, and file counts match actual project state;
+- update outdated descriptions rather than leaving contradictions;
+- remove references to features or tools that no longer exist or have not been implemented yet.
 
 If .opencode/agents/ already exists:
 
@@ -75,7 +95,9 @@ If the project uses a Dev Container:
 - use the repository's package manager and lockfile;
 - document authentication without storing credentials;
 - make setup easy for a new contributor to follow;
-- move repeated manual setup steps into the container when practical.
+- move repeated manual setup steps into the container when practical;
+- verify that the postCreateCommand installs all required tools and dependencies;
+- document any manual setup steps that remain after container creation.
 
 If GitHub Actions are used:
 
@@ -110,7 +132,9 @@ Find:
 - tasks that should become scripts or GitHub Actions;
 - tasks that could safely use parallel agents;
 - rules in this workflow that are too specific, redundant, or ineffective;
-- missing .gitignore entries or unnecessary ignore rules.
+- missing .gitignore entries or unnecessary ignore rules;
+- documentation that contradicts actual project state;
+- dependency management gaps (no Dependabot/Renovate for active repos).
 
 Classify every proposed change as one of:
 
@@ -152,7 +176,9 @@ Requirements:
 - keep project-specific values outside this workflow;
 - make the workflow idempotent so it can be run repeatedly;
 - do not silently remove an existing rule;
-- if removing or substantially changing a rule, explain why.
+- if removing or substantially changing a rule, explain why;
+- when the project uses multiple .gitignore files, verify each independently;
+- when the project has supplementary context files loaded as instructions, verify their accuracy.
 
 Use language such as:
 
@@ -201,6 +227,8 @@ Before finishing:
 - verify that agent parallelism is conditional rather than mandatory;
 - verify that setup and CI instructions match the actual project;
 - verify that .gitignore changes are project-specific and do not hide important files;
+- verify that AGENTS.md and instruction files do not contain outdated claims about tests, linters, or commands;
+- verify that all .gitignore files in the project were checked;
 - report commands that were run and their results;
 - report remaining manual steps.
 
@@ -212,6 +240,12 @@ CHANGELOG
   Problem: Parallel-agent guidance could be interpreted as requiring parallel execution, and project-specific .gitignore maintenance was not explicitly covered.
   Improvement: Added conditional parallel-agent guidance and explicit inspection and validation rules for .gitignore files.
   Reusable reason: Most repositories benefit from faster independent work and from preventing generated files, credentials, and local artifacts from entering version control.
+  Requirement: Conditional.
+
+- 2026-09-09
+  Problem: Workflow inspection phase missed supplementary context files, multiple .gitignore files, dependency management, and documentation accuracy checks. Configuration phase lacked linting/formatting and Dev Container post-create guidance.
+  Improvement: Added inspection items for context files, multiple .gitignore, Dependabot, CODEOWNERS, and documentation accuracy. Added linting/formatting setup guidance, post-create command verification, and documentation drift checks. Expanded validation checklist.
+  Reusable reason: Most projects accumulate documentation drift over time, use multiple .gitignore files in monorepos, and benefit from dependency management. Catching contradictions early prevents agent confusion.
   Requirement: Conditional.
 
 
