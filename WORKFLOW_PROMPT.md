@@ -19,6 +19,7 @@ Inspect the repository and identify:
 - GitHub Actions workflows;
 - issue, pull request, and milestone templates;
 - scripts and Makefiles;
+- branch strategy (main, develop, feature branches);
 - existing project conventions;
 - available test, lint, type-check, build, and formatting commands;
 - existing automation;
@@ -107,7 +108,9 @@ If GitHub Actions are used:
 - preserve working workflows;
 - update only affected workflows;
 - use Actions for CI, tests, linting, type checking, builds, releases, and other repository automation when appropriate;
-- investigate the cause of CI failures instead of weakening checks merely to make them pass.
+- investigate the cause of CI failures instead of weakening checks merely to make them pass;
+- when CI costs are a concern, run CI only on milestone-completion PRs (e.g., `dev` → `main`) and require local testing for feature branches;
+- document local testing commands in AGENTS.md or README so contributors can verify before pushing.
 
 If .gitignore exists:
 
@@ -254,6 +257,12 @@ CHANGELOG
   Problem: Workflow did not mention .opencode/config.json as a valid config location, ROADMAP.md as a supplementary context file, C++ linting/testing tools, or custom Dockerfiles in Dev Containers.
   Improvement: Added .opencode/config.json to Phase 1, ROADMAP.md to supplementary context, expanded linting examples with C++ tools, and added Dockerfile guidance to Dev Container section.
   Reusable reason: C++ projects are common, .opencode/config.json is a valid alternative location, ROADMAP.md is a valuable context file, and custom Dockerfiles are standard in Dev Container setups.
+  Requirement: Conditional.
+
+- 2026-09-09
+  Problem: Workflow lacked guidance on when to run CI actions, leading to CI running on every PR and increasing costs.
+  Improvement: Added branch-based CI guidance recommending CI only on milestone-completion PRs (dev → main) with local testing for feature branches. Added branch strategy inspection to Phase 1.
+  Reusable reason: Many projects want to reduce CI costs while maintaining quality. Branch-based CI forces local testing discipline and provides a clear milestone-based release cadence.
   Requirement: Conditional.
 
 
