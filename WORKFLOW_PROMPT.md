@@ -35,6 +35,8 @@ Inspect the repository and identify:
 
 Do not copy secrets, tokens, credentials, private URLs, private issue content, or unrelated business logic.
 
+When configuring multiple projects, inspect each project independently and apply the same workflow to each. Commit and push each project separately — do not batch commits across repos.
+
 ## Phase 2: Configure the current project
 
 Use this workflow as the default process.
@@ -58,6 +60,12 @@ Project-specific configuration may include:
 - project-specific .gitignore entries.
 
 Keep project-specific values separate from this reusable workflow.
+
+When using templates, adapt placeholders to actual project values. Replace `<backend-dir>`, `<package-manager>`, `<linter>`, and similar placeholders with actual values. Do not leave unreplaced placeholders in final files.
+
+When creating issues, assign to a milestone before work begins. Use `gh issue edit <number> --milestone "<name>"`. Track progress on the GitHub Milestones page.
+
+When creating PRs, PRs can merge multiple related issues (e.g., two bugs in the same module). Do not bundle unrelated changes into a single branch or PR. If additional issues are discovered during implementation, create a separate issue and branch.
 
 If the project uses linting or formatting tools:
 
@@ -90,6 +98,8 @@ If .opencode/agents/ already exists:
 - use parallel agents for independent tasks when this reduces elapsed time;
 - do not force parallel execution for small, dependent, or sequential tasks.
 
+When updating workflow files across multiple repos, update templates first, then reference files, then configured projects. Validate consistency across all repos. Commit and push each repo separately.
+
 If the project uses a Dev Container:
 
 - keep setup reproducible;
@@ -109,7 +119,9 @@ If GitHub Actions are used:
 - update only affected workflows;
 - use Actions for CI, tests, linting, type checking, builds, releases, and other repository automation when appropriate;
 - investigate the cause of CI failures instead of weakening checks merely to make them pass;
-- when CI costs are a concern, run CI only on milestone-completion PRs (e.g., `dev` → `main`) and require local testing for feature branches;
+- use branch-based CI: feature branches from `dev`, merge to `dev`, release PR from `dev` to `main`;
+- run CI only on `dev` → `main` PRs;
+- require local testing for feature branches;
 - document local testing commands in AGENTS.md or README so contributors can verify before pushing.
 
 If .gitignore exists:
@@ -139,7 +151,8 @@ Find:
 - rules in this workflow that are too specific, redundant, or ineffective;
 - missing .gitignore entries or unnecessary ignore rules;
 - documentation that contradicts actual project state;
-- dependency management gaps (no Dependabot/Renovate for active repos).
+- dependency management gaps (no Dependabot/Renovate for active repos);
+- workflow inconsistencies across repos (templates vs reference files vs configured projects).
 
 Classify every proposed change as one of:
 
@@ -183,7 +196,10 @@ Requirements:
 - do not silently remove an existing rule;
 - if removing or substantially changing a rule, explain why;
 - when the project uses multiple .gitignore files, verify each independently;
-- when the project has supplementary context files loaded as instructions, verify their accuracy.
+- when the project has supplementary context files loaded as instructions, verify their accuracy;
+- distinguish between template files (with placeholders) and reference files (final values);
+- do not create duplicates of reference files;
+- when updating workflow files across repos, update templates first, then reference files, then configured projects.
 
 Use language such as:
 
@@ -234,12 +250,20 @@ Before finishing:
 - verify that .gitignore changes are project-specific and do not hide important files;
 - verify that AGENTS.md and instruction files do not contain outdated claims about tests, linters, or commands;
 - verify that all .gitignore files in the project were checked;
+- verify that templates, reference files, and configured projects are consistent;
+- verify that all unreplaced placeholders have been adapted;
 - report commands that were run and their results;
 - report remaining manual steps.
 
 Do not create a new global workflow prompt. Maintain and improve the existing canonical workflow.
 
 CHANGELOG
+
+- 2026-09-09
+  Problem: Workflow lacked guidance on batch project configuration, template adaptation, milestone linking, PR flexibility, and workflow consistency across repos. Branch-based CI was described as conditional but is now standard.
+  Improvement: Added batch inspection guidance to Phase 1. Added template adaptation, milestone linking, PR flexibility, and workflow consistency guidance to Phase 2. Updated branch-based CI from conditional to standard. Added workflow consistency to Phase 3 Find list. Added template vs reference distinction to Phase 4. Added consistency validation to Phase 6.
+  Reusable reason: Most projects benefit from consistent workflow application, milestone tracking, and flexible PR scope. Branch-based CI is now the standard approach for cost-effective quality assurance. Workflow consistency across repos prevents agent confusion and ensures uniform practices.
+  Requirement: Mandatory.
 
 - 2026-09-09
   Problem: Parallel-agent guidance could be interpreted as requiring parallel execution, and project-specific .gitignore maintenance was not explicitly covered.
