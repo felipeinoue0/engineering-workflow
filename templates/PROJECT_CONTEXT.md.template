@@ -1,0 +1,103 @@
+# Project Context
+
+> **How to use**: Copy this file to your project root as `PROJECT_CONTEXT.md`. Fill in each section before running the workflow. The agent reads this file first and uses it to configure `AGENTS.md` and other project files automatically.
+>
+> **What to fill in**: Replace everything in `<angle brackets>` with your actual values. Delete any sections that do not apply (e.g., delete "AI/LLM" if your project does not use one).
+
+---
+
+## Identity
+
+- **Project Name**: <project-name>
+- **One-liner**: <one sentence describing what it does and who it is for>
+
+## Problem
+
+<What problem does this product solve? Write 1-3 sentences. This becomes the "Problem" section in AGENTS.md.>
+
+## Goal
+
+<What should users be able to do with this product? Write 1-3 sentences. This becomes the "Goal" section in AGENTS.md.>
+
+## Stack
+
+Delete any line that does not apply to your project.
+
+- **Frontend**: <framework, language> (e.g., React, TypeScript)
+- **Backend**: <language, framework> (e.g., Python, FastAPI)
+- **Database**: <database> (e.g., PostgreSQL, SQLite)
+- **ORM**: <ORM> (e.g., SQLAlchemy, Prisma)
+- **Storage**: <object storage or file system> (e.g., S3, local filesystem)
+- **Queue/Cache**: <message queue, cache layer> (e.g., Redis, RabbitMQ)
+- **Background jobs**: <job system> (e.g., Celery, Bull)
+- **Auth**: <auth method> (e.g., JWT, OAuth2, session-based)
+- **AI/LLM**: <LLM API> (e.g., OpenAI, Anthropic, local model)
+- **Dev environment**: Docker and Dev Containers (or describe your setup)
+
+## Architecture
+
+Describe the main data or request flow through your system. This becomes the "Core Architecture" diagram in AGENTS.md.
+
+```text
+<example flows — replace with yours>
+
+Web App → API Server → Database → Response
+
+or
+
+User Input → LLM API → Generated Code → Sandbox → Test Runner → Score
+
+or
+
+Frontend → Backend API → Database
+                   ↓
+              Background Worker
+                   ↓
+              External Services
+```
+
+## Directory Layout
+
+Describe your project's top-level structure. This becomes the "Project Structure" section in AGENTS.md.
+
+```text
+<backend-dir>/    # <purpose — e.g., API and business logic>
+<frontend-dir>/   # <purpose — e.g., User interface>
+```
+
+If you have a monorepo, multi-service, or non-standard layout, describe it here.
+
+## Key Commands
+
+Fill in the commands your project uses. Delete any line that does not apply.
+
+- **Install**: `<command>` (e.g., `pip install -r requirements.txt`, `npm install`)
+- **Dev server**: `<command>` (e.g., `uvicorn main:app --reload`, `npm run dev`)
+- **Tests**: `<command>` (e.g., `pytest`, `npm test`)
+- **Lint**: `<command>` (e.g., `ruff check .`, `npm run lint`)
+- **Type check**: `<command>` (e.g., `mypy .`, `tsc --noEmit`)
+- **Build**: `<command>` (e.g., `npm run build`, `docker build`)
+- **Migrations**: `<command>` (e.g., `alembic upgrade head`, `npx prisma migrate dev`)
+- **Format**: `<command>` (e.g., `ruff format .`, `prettier --write .`)
+
+## Notes
+
+Add any constraints, conventions, or context the agent should know. This becomes part of "Key Conventions" in AGENTS.md.
+
+Examples:
+- "This project runs inside a Dev Container — the agent cannot run Docker commands."
+- "Uses UUID primary keys for all tables."
+- "All API endpoints require authentication except /health."
+- "Code must pass `ruff` linting before commits."
+- "Uses Celery with Redis for background jobs."
+- "Database migrations use Alembic."
+
+Delete this section if you have nothing to add.
+
+---
+
+> **After filling this file**, run the workflow. The agent will:
+> 1. Detect `PROJECT_CONTEXT.md` in your project root
+> 2. Read all sections
+> 3. Populate `AGENTS.md` with your values (no more `<placeholders>`)
+> 4. Configure development commands, architecture diagrams, and conventions automatically

@@ -18,17 +18,19 @@ engineering-workflow/
 
 ### Option A: Run the workflow on an existing project
 
-1. Copy `WORKFLOW_PROMPT.md` into your project root
-2. Open your project with OpenCode
-3. Tell the agent: "Use the workflow prompt to configure this project"
-4. The agent will inspect your project and configure everything automatically
+1. Copy `PROJECT_CONTEXT.md.template` to your project root as `PROJECT_CONTEXT.md` and fill it in (recommended — speeds up configuration)
+2. Copy `WORKFLOW_PROMPT.md` into your project root
+3. Open your project with OpenCode
+4. Tell the agent: "Use the workflow prompt to configure this project"
+5. The agent will inspect your project and configure everything automatically
 
 ### Option B: Use templates for a new project
 
 1. Browse `templates/` for starter files
-2. Copy the files you need into your project
-3. Replace `<PLACEHOLDER>` values with your project details
-4. Customize as needed
+2. Start with `PROJECT_CONTEXT.md.template` — fill in your project's identity, stack, and commands
+3. Copy the other files you need into your project
+4. The agent will use `PROJECT_CONTEXT.md` to populate `AGENTS.md` and other config automatically
+5. Customize as needed
 
 ## Prerequisites
 
@@ -53,6 +55,7 @@ The workflow follows a structured approach:
 
 | Template | Purpose |
 |----------|---------|
+| `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, tester) |

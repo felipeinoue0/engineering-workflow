@@ -10,6 +10,7 @@ Do not create a second global workflow prompt. Do not replace this workflow blin
 
 Inspect the repository and identify:
 
+- **PROJECT_CONTEXT.md** — structured project context (check this FIRST — it is the primary source of project identity);
 - existing AGENTS.md files;
 - .opencode/ configuration and agent definitions;
 - opencode.json, opencode.jsonc, or .opencode/config.json;
@@ -42,6 +43,28 @@ When configuring multiple projects, inspect each project independently and apply
 Use this workflow as the default process.
 
 Create or update only the project-specific configuration that is necessary. Prefer updating existing files over creating duplicates.
+
+### Using PROJECT_CONTEXT.md
+
+If `PROJECT_CONTEXT.md` exists in the project root:
+
+1. Read it as the primary source of project identity
+2. Use its sections to populate `AGENTS.md` placeholders:
+
+| PROJECT_CONTEXT.md section | AGENTS.md section |
+|---|---|
+| "Identity" | "Project Objective" |
+| "Problem" | "Problem" |
+| "Goal" | "Goal" |
+| "Stack" | "Main Technology" |
+| "Architecture" | "Core Architecture" |
+| "Directory Layout" | "Project Structure" |
+| "Key Commands" | "Development Commands" |
+| "Notes" | "Key Conventions" |
+
+3. Do not ask the user to re-provide information already in `PROJECT_CONTEXT.md`
+4. If `PROJECT_CONTEXT.md` is incomplete, fill gaps from codebase inspection
+5. If `PROJECT_CONTEXT.md` does not exist, infer project context from codebase inspection (existing behavior) and ask the user for any information that cannot be inferred
 
 Project-specific configuration may include:
 
@@ -297,5 +320,11 @@ CHANGELOG
   Improvement: Added branch-based CI guidance recommending CI only on milestone-completion PRs (dev → main) with local testing for feature branches. Added branch strategy inspection to Phase 1.
   Reusable reason: Many projects want to reduce CI costs while maintaining quality. Branch-based CI forces local testing discipline and provides a clear milestone-based release cadence.
   Requirement: Conditional.
+
+- 2026-09-09
+  Problem: Workflow had no structured way to capture project identity. AGENTS.md placeholders like "Project Objective" and "Problem" required the agent to infer everything from codebase inspection, which fails for new projects or when the user wants to provide explicit context.
+  Improvement: Added PROJECT_CONTEXT.md as a structured input file. Phase 1 checks for it first. Phase 2 uses it to populate AGENTS.md placeholders via a mapping table. Created templates/PROJECT_CONTEXT.md.template with reusable sections. Updated opencode.json.template to load it as an instruction. Updated AGENTS.md.template to reference it as the source.
+  Reusable reason: A structured context file eliminates guesswork, makes AGENTS.md configuration deterministic, and works for both new and existing projects. The template is generic and project-agnostic.
+  Requirement: Mandatory when PROJECT_CONTEXT.md exists; otherwise falls back to codebase inspection.
 
 

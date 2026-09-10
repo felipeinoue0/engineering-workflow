@@ -1,5 +1,8 @@
 # AGENTS.md
 
+> **Source**: Product sections below are populated from `PROJECT_CONTEXT.md`.
+> Copy `PROJECT_CONTEXT.md.template` to your project root, fill it in, then run the workflow.
+
 ### Product
 
 ## Project Objective
