@@ -80,6 +80,15 @@ When configuring opencode.json, ensure the plan agent has restricted Task tool p
 
 This prevents plan mode from spawning build agents that bypass read-only restrictions. The plan agent should only spawn `explore` and `reviewer` subagents — both read-only. Implementation is handled by the build agent.
 
+### Branch/PR/Milestone linking (mandatory)
+
+When configuring a project, ensure:
+- Branch names include issue numbers: `<type>/<issue-number>-<slug>`
+- PRs reference issues: `Closes #<number>`
+- Issues are assigned to milestones before work begins
+- PRs are assigned to milestones when created
+- CODEOWNERS file exists with project owner
+
 Project-specific configuration may include:
 
 - repository and issue-tracker information;

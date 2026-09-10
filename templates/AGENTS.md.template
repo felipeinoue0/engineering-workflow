@@ -152,6 +152,14 @@ If the user explicitly permits reading environment configuration:
 - Do NOT merge pull requests unless explicitly instructed
 - Every change is tracked on GitHub: **issue → branch → PR → merge**
 
+### Linking
+
+- Every branch includes the issue number: `feat/42-skill-timeout`
+- Every PR references its issue: `Closes #<number>`
+- Every issue is assigned to a milestone before work begins
+- Every PR is assigned to a milestone when created
+- No orphaned branches, PRs, or issues
+
 ### Branch Strategy
 
 ```text
