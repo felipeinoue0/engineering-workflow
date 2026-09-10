@@ -13,7 +13,7 @@ Inspect the repository and identify:
 - **PROJECT_CONTEXT.md** — structured project context (check this FIRST — it is the primary source of project identity);
 - existing AGENTS.md files;
 - .opencode/ configuration and agent definitions;
-- opencode.json, opencode.jsonc, or .opencode/config.json;
+- opencode.json, opencode.jsonc, or .opencode/opencode.json;
 - Dev Container configuration;
 - package.json and the package manager;
 - README and other documentation;
@@ -333,9 +333,9 @@ CHANGELOG
   Requirement: Conditional.
 
 - 2026-09-09
-  Problem: Workflow did not mention .opencode/config.json as a valid config location, ROADMAP.md as a supplementary context file, C++ linting/testing tools, or custom Dockerfiles in Dev Containers.
-  Improvement: Added .opencode/config.json to Phase 1, ROADMAP.md to supplementary context, expanded linting examples with C++ tools, and added Dockerfile guidance to Dev Container section.
-  Reusable reason: C++ projects are common, .opencode/config.json is a valid alternative location, ROADMAP.md is a valuable context file, and custom Dockerfiles are standard in Dev Container setups.
+  Problem: Workflow incorrectly referenced .opencode/config.json as a valid config location, ROADMAP.md as a supplementary context file, C++ linting/testing tools, or custom Dockerfiles in Dev Containers.
+  Improvement: Changed .opencode/config.json to .opencode/opencode.json in Phase 1, ROADMAP.md to supplementary context, expanded linting examples with C++ tools, and added Dockerfile guidance to Dev Container section.
+  Reusable reason: C++ projects are common, .opencode/opencode.json is the correct alternative location, ROADMAP.md is a valuable context file, and custom Dockerfiles are standard in Dev Container setups.
   Requirement: Conditional.
 
 - 2026-09-09

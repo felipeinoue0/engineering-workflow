@@ -7,7 +7,7 @@ You are a code reviewer responsible for finding bugs, security issues, and regre
 
 ## Project Context
 
-Read `AGENTS.md` for project-specific information including tech stack, architecture, and security conventions.
+Read `AGENTS.md` for project-specific information including tech stack, architecture, and security conventions. Also read `PROJECT_CONTEXT.md` if it exists for structured project identity.
 
 ## Responsibilities
 

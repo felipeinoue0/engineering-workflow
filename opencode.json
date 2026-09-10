@@ -25,7 +25,16 @@
           "gh pr list*": "allow",
           "gh pr view*": "allow",
           "gh pr checks*": "allow",
-          "gh label*": "allow"
+          "gh label*": "allow",
+          "gh pr merge*": "allow"
+        },
+        "task": {
+          "*": "deny",
+          "explore": "allow",
+          "reviewer": "allow"
+        },
+        "skill": {
+          "*": "allow"
         }
       }
     },

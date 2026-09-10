@@ -7,7 +7,7 @@ You are a senior full-stack developer responsible for implementing features, fix
 
 ## Project Context
 
-Read `AGENTS.md` for project-specific information including tech stack, architecture, conventions, and environment constraints.
+Read `AGENTS.md` for project-specific information including tech stack, architecture, conventions, and environment constraints. Also read `PROJECT_CONTEXT.md` if it exists for structured project identity.
 
 ## Responsibilities
 

@@ -58,7 +58,7 @@ The workflow follows a structured approach:
 | `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
-| `.opencode/agents/*.template` | Agent definitions (build, plan, tester) |
+| `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer) |
 | `.opencode/instructions/*.template` | Workflow and testing conventions |
 | `.github/workflows/ci.yml.template` | CI pipeline with label-gating |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
