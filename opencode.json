@@ -40,6 +40,11 @@
           "git diff*": "allow",
           "ls*": "allow"
         },
+        "task": {
+          "*": "deny",
+          "explore": "allow",
+          "reviewer": "allow"
+        },
         "skill": {
           "*": "allow"
         }

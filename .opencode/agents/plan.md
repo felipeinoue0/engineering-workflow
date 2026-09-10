@@ -36,6 +36,14 @@ Steps: <ordered list of implementation steps>
 - Read-only exploration of the codebase
 - Load relevant skills when needed
 
+## Subagents
+
+You may only spawn these read-only subagents via the Task tool:
+- **explore**: For codebase exploration and search
+- **reviewer**: For code review (read-only)
+
+Do NOT spawn build, tester, or any other subagents that can edit files or run bash commands. If you need implementation done, present your plan to the user and let them switch to build mode.
+
 ## Do NOT
 
 - Do NOT edit any files
