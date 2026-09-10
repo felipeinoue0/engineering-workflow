@@ -66,6 +66,20 @@ If `PROJECT_CONTEXT.md` exists in the project root:
 4. If `PROJECT_CONTEXT.md` is incomplete, fill gaps from codebase inspection
 5. If `PROJECT_CONTEXT.md` does not exist, infer project context from codebase inspection (existing behavior) and ask the user for any information that cannot be inferred
 
+### Agent permissions (mandatory)
+
+When configuring opencode.json, ensure the plan agent has restricted Task tool permissions:
+
+```json
+"task": {
+  "*": "deny",
+  "explore": "allow",
+  "reviewer": "allow"
+}
+```
+
+This prevents plan mode from spawning build agents that bypass read-only restrictions. The plan agent should only spawn `explore` and `reviewer` subagents — both read-only. Implementation is handled by the build agent.
+
 Project-specific configuration may include:
 
 - repository and issue-tracker information;

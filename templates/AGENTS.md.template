@@ -178,7 +178,7 @@ main          ← release merges (CI runs here)
 Agent definitions live in `opencode.json` and `.opencode/agents/`:
 
 - **build** (primary): Full development work with all tools enabled
-- **plan** (primary): Analysis and planning without making changes
+- **plan** (primary): Analysis and planning without making changes — restricted to read-only subagents (explore, reviewer only)
 - **reviewer** (subagent): Reviews code for bugs, security, and regressions
 
 ### Skills
