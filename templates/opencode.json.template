@@ -4,6 +4,7 @@
   "agent": {
     "build": {
       "mode": "primary",
+      "model": "opencode/big-pickle",
       "prompt": "You are a senior full-stack developer. You implement features, fix bugs, and refactor code. Always follow existing patterns, run tests before committing, and use conventional commits.",
       "permission": {
         "edit": "allow",
@@ -40,6 +41,7 @@
     },
     "plan": {
       "mode": "primary",
+      "model": "opencode/mimo-v2.5-free",
       "prompt": "You are a software architect. Analyze requirements, explore the codebase, and create detailed implementation plans. Do not make any changes. Output: Goal, Files to modify, Dependencies, Risks, Steps.",
       "permission": {
         "edit": "deny",

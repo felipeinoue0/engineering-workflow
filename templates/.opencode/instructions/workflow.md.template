@@ -135,11 +135,22 @@ gh pr create \
 - After merging to `dev`:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "Merged into dev — ready for release"`
   - **Comment on the PR**: `gh pr comment <number> --body "Merged into dev — thanks!"`
+- **Always return to dev after merge**:
+  ```bash
+  git checkout dev
+  git pull origin dev
+  ```
 - If a PR/branch is not necessary, close it with a comment explaining why
 
-### 7. Release merge (dev → main)
+### 7. Release merge (dev → main) — User-initiated only
 
-- When all milestone issues are complete, create a PR from `dev` to `main`:
+- **Do NOT automatically create release PRs or merge to main**
+- The user must explicitly ask: "Can we merge dev to main?" or "Put this in production"
+- Before requesting, verify that:
+  - All milestone issues are complete
+  - `dev` branch is stable (no failing tests, no regressions)
+  - All feature branches for this milestone have been merged
+- When user requests release:
   ```bash
   git checkout dev
   git pull origin dev
@@ -154,13 +165,19 @@ gh pr create \
 - **Comment on the issue**: `gh issue comment <issue-number> --body "Release PR opened: #<pr-number>"`
 - After CI passes:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "CI passed — ready to merge to main"`
-- Merge to `main` (squash or merge commit):
+- **Ask user to confirm merge**: "CI passed. Ready to merge dev to main?"
+- Only merge after user confirms:
   ```bash
   gh pr merge <number> --squash --delete-branch
   ```
 - After merging:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "Released in <commit-sha>"`
   - **Comment on the PR**: `gh pr comment <number> --body "Released — thanks!"`
+- **Always return to dev after release merge**:
+  ```bash
+  git checkout dev
+  git pull origin dev
+  ```
 
 ### 8. Cleanup
 
@@ -170,6 +187,7 @@ git pull origin dev
 git remote prune origin
 ```
 
+- **Always end on `dev`** — this is the working branch with the latest integrated features
 - Verify clean state: only `dev` remains locally and on the remote
 
 ### Environment Notes

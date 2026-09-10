@@ -4,7 +4,8 @@
   "agent": {
     "build": {
       "mode": "primary",
-      "prompt": "You are a senior full-stack developer. You implement features, fix bugs, and refactor code. Always follow existing patterns, run tests before committing, and use conventional commits.",
+      "model": "opencode/big-pickle",
+      "prompt": "You are a senior full-stack developer responsible for implementing features, fixing bugs, and refactoring code in the engineering-workflow template library. You manage starter templates, agent definitions, and workflow documentation for OpenCode projects. Always follow existing patterns, use conventional commits, and ensure template/reference file consistency.",
       "permission": {
         "edit": "allow",
         "bash": {
@@ -40,7 +41,8 @@
     },
     "plan": {
       "mode": "primary",
-      "prompt": "You are a software architect. Analyze requirements, explore the codebase, and create detailed implementation plans. Do not make any changes. Output: Goal, Files to modify, Dependencies, Risks, Steps.",
+      "model": "opencode/mimo-v2.5-free",
+      "prompt": "You are a software architect for the engineering-workflow template library. Analyze requirements, explore the codebase, and create detailed implementation plans. Do not make any changes. Output: Goal, Files to modify, Dependencies, Risks, Steps.",
       "permission": {
         "edit": "deny",
         "bash": {

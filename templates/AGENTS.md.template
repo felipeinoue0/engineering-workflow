@@ -116,7 +116,7 @@ Backend reads from `<env-file-path>` (gitignored):
 
 - Linting: <linter name> for <which parts>
 - Testing: <test framework> for <which parts>
-- CI: GitHub Actions runs lint + build + test on `dev` → `main` PRs only
+- CI: GitHub Actions runs lint + build + test on `dev` → `main` PRs only — never on feature branch PRs or push to `dev`
 - Local testing: run `make check` (or equivalent) before pushing feature branches
 - Auth: <authentication approach>
 - Database: UUID primary keys (if applicable)
@@ -150,6 +150,8 @@ If the user explicitly permits reading environment configuration:
 - Use conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`
 - All testing is local for feature branches — CI only runs on `dev` → `main` PRs
 - Do NOT merge pull requests unless explicitly instructed
+- Do NOT automatically create release PRs or merge to main — user must explicitly request
+- Always return to `dev` branch after completing any merge
 - Every change is tracked on GitHub: **issue → branch → PR → merge**
 
 ### Linking
@@ -163,7 +165,7 @@ If the user explicitly permits reading environment configuration:
 ### Branch Strategy
 
 ```text
-main          ← release merges (CI runs here)
+main          ← release merges (CI runs here — dev→main PRs only)
   └── dev     ← integration branch (all feature branches merge here)
         ├── feat/42-skill-timeout
         ├── fix/17-voice-error
@@ -171,7 +173,7 @@ main          ← release merges (CI runs here)
 ```
 
 - Feature branches: `feat/<issue>-<slug>` → merge to `dev`
-- Release: `dev` → `main` (PR triggers CI)
+- Release: `dev` → `main` (PR triggers CI — user must explicitly request)
 - Hotfixes: `fix/<issue>-<slug>` → merge to `dev`, cherry-pick to `main` if urgent
 
 ### Milestones

@@ -1,86 +1,94 @@
-# AGENTS.md
-
-> **Source**: Product sections below are populated from `PROJECT_CONTEXT.md`.
-> Copy `PROJECT_CONTEXT.md.template` to your project root, fill it in, then run the workflow.
-
-### Product
+# engineering-workflow — AI Agent Instructions
 
 ## Project Objective
 
-<Describe your product here — what it does, who it's for, and why it exists.>
+Reusable AI-agent development workflow template library for OpenCode. Provides a 6-phase methodology, starter templates, and reference agent definitions that can be copied into any project.
 
 ### Problem
 
-<What problem does this product solve?>
+Every new project needs the same workflow setup — branching strategy, CI pipelines, agent configs, coding conventions. Doing this manually is slow, inconsistent, and error-prone. Teams waste hours configuring the same patterns from scratch.
 
 ### Goal
 
-<What should users be able to do with this product?>
+Provide starter templates and a structured methodology that any project can adopt in minutes. Users copy templates, fill in project-specific values, and get a fully configured AI-agent workflow.
 
 ### Main Technology
 
-- Frontend: <framework, language>
-- Backend: <language, framework>
-- Database: <database>
-- ORM: <ORM>
-- Storage: <object storage or file system>
-- Queue and cache: <message queue, cache layer>
-- Background jobs: <job system>
-- Authentication: <auth method>
-- Vector search: <vector DB or extension, if applicable>
-- AI: <LLM API, if applicable>
-- Development: Docker and Dev Containers
+- Templates: Markdown (`.md`) and JSON (`.json`)
+- CI: GitHub Actions (`.github/workflows/`)
+- Agents: OpenCode agent definitions (`.opencode/agents/`)
+- Instructions: OpenCode instruction files (`.opencode/instructions/`)
+- Development: Dev Containers (reference only, not required for this repo)
 
 ### Core Architecture
 
 ```text
-<Frontend>
+PROJECT_CONTEXT.md (user fills in)
   ↓
-<Backend API>
+WORKFLOW_PROMPT.md (6-phase methodology)
   ↓
-<Database>
+AGENTS.md (populated from PROJECT_CONTEXT.md)
   ↓
-<Background Worker>
+opencode.json (agent definitions + permissions)
   ↓
-<External Services>
+.opencode/ (agent prompts + instructions)
+  ↓
+templates/ (copyable starter files)
 ```
 
 ## Project Structure
 
-<Describe your project layout — monorepo, multi-service, etc.>
+This is a **template library repository** — no application code, no backend, no frontend.
 
 ```
-backend/    # API and business logic
-frontend/   # User interface
+engineering-workflow/
+├── AGENTS.md                 # THIS FILE — working example for this repo
+├── opencode.json             # Working OpenCode config with model assignments
+├── WORKFLOW_PROMPT.md        # Core 6-phase methodology
+├── README.md                 # Usage documentation
+├── ROADMAP.md                # Milestone tracking
+├── .opencode/                # Reference agent definitions and instructions
+│   ├── agents/
+│   │   ├── build.md          # Build agent definition
+│   │   ├── plan.md           # Plan agent definition
+│   │   └── reviewer.md       # Reviewer agent definition
+│   └── instructions/
+│       ├── workflow.md        # Standard iteration workflow
+│       └── testing.md         # Testing requirements
+├── templates/                # Generic copyable templates (with placeholders)
+│   ├── AGENTS.md.template
+│   ├── PROJECT_CONTEXT.md.template
+│   ├── opencode.json.template
+│   ├── .opencode/
+│   ├── .github/
+│   ├── .devcontainer/
+│   ├── .gitignore.template
+│   └── dependabot.yml.template
+└── .github/                  # GitHub config for THIS repo
+    ├── CODEOWNERS
+    ├── ISSUE_TEMPLATE/
+    └── pull_request_template.md
 ```
 
 ## Development Commands
 
-### Backend
+This repo has no application code to build or test. The "product" is the templates and workflow documentation.
+
+### Validate Template Consistency
 
 ```bash
-cd backend
-<package-manager> install    # Install dependencies
-<run-dev-command>            # Start dev server
-<run-migrations>             # Run database migrations
+# Check templates have placeholder markers
+grep -r "<" templates/ --include="*.template" | head -20
+
+# Check reference files do NOT have template placeholders
+grep -r "<describe\|<your-\|<framework\|<package-manager>" AGENTS.md opencode.json .opencode/ || echo "Clean"
 ```
 
-### Frontend
+### Validate JSON Syntax
 
 ```bash
-cd frontend
-npm install                  # Install dependencies
-npm run dev                  # Start dev server
-npm run build                # Build for production
-npm run lint                 # Lint code
-```
-
-### Docker Compose (Full Stack)
-
-```bash
-docker compose up -d         # Start all services
-docker compose down          # Stop all services
-docker compose logs -f       # View logs
+python3 -c "import json; json.load(open('opencode.json'))"
+python3 -c "import json; json.load(open('templates/opencode.json.template'))"
 ```
 
 ## Runtime Environment
@@ -89,10 +97,10 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 
 ### What the agent CAN do
 
-- Run backend commands (package manager, language runtime)
-- Run frontend commands (npm, npx, node)
+- Edit Markdown, JSON, and YAML files
 - Run git and GitHub CLI commands
-- Access services at forwarded ports
+- Create and manage issues, PRs, and milestones
+- Validate template syntax
 
 ### What the agent CANNOT do
 
@@ -100,46 +108,27 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 - Access the Docker socket
 - Modify the host filesystem (only the workspace is writable)
 
-### Service ports (forwarded from host)
-
-- Backend API: `localhost:<port>`
-- Frontend Dev: `localhost:<port>`
-- Database: `localhost:<port>`
-- Cache: `localhost:<port>`
-
-## Environment Variables
-
-Backend reads from `<env-file-path>` (gitignored):
-- `DATABASE_URL`: Database connection
-- `SECRET_KEY`: JWT signing key (required)
-- Other service-specific variables
-
 ## Key Conventions
 
-- Linting: <linter name> for <which parts>
-- Testing: <test framework> for <which parts>
-- CI: GitHub Actions runs lint + build + test on `dev` → `main` PRs only
-- Local testing: run `make check` (or equivalent) before pushing feature branches
-- Auth: <authentication approach>
-- Database: UUID primary keys (if applicable)
+- **Two-tier branch model**: `main` (release only) ← `dev` (integration) ← feature branches
+- **Issue-first workflow**: No code without an issue — open/organize, create branch, build, test, PR
+- **Conventional commits**: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`
+- **Template/reference separation**: Root files are working examples for THIS repo; `templates/` contains generic copyable versions with placeholders
+- **Model assignments**: Big Pickle (`opencode/big-pickle`), MiMo v2.5 Free (`opencode/mimo-v2.5-free`) — configured in `opencode.json`
 
 ## Environment and Secret-File Rules
 
-- The backend environment file is `<env-file-path>`.
-- Never access it without explicit permission.
-- Never open, read, print, summarize, quote, or send the contents of `.env`, `.env.*`, or any other environment/secret file unless the user explicitly gives permission in the current conversation.
+- Never access `.env`, `.env.*`, or any environment/secret file without explicit permission.
 - Never run commands that reveal environment values (e.g., `cat .env`, `printenv`, `env`).
 - Never display, repeat, log, store, or include secret values in responses, code changes, or commits.
+- Prefer checking whether a variable exists rather than printing its value.
 
 If the user explicitly permits reading environment configuration:
 
 1. Read only non-secret variables.
 2. Do not read or reveal variables whose names contain: `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASS`, `CREDENTIAL`, `AUTH`, `PRIVATE`, `CERT`, `COOKIE`, `WEBHOOK`, `DATABASE_URL`, `CONNECTION_STRING`.
-3. Do not reveal the values of ambiguous variables. Ask for permission before reading them.
-4. You may read safe configuration variables such as: `NODE_ENV`, `ENVIRONMENT`, `PORT`, `HOST`, `API_URL`, `DEBUG`.
-5. If a file contains both safe and secret variables, read only the explicitly approved safe variables.
-6. Never include secret values in the final answer. Refer to them only by variable name.
-7. Prefer checking whether a variable exists rather than printing its value.
+3. You may read safe configuration variables such as: `NODE_ENV`, `ENVIRONMENT`, `PORT`, `HOST`, `API_URL`, `DEBUG`.
+4. Never include secret values in the final answer. Refer to them only by variable name.
 
 ## Development Workflow
 
@@ -147,25 +136,26 @@ If the user explicitly permits reading environment configuration:
 
 - Branch from `dev` (not `main`)
 - Never push directly to `dev` or `main`
-- Branch naming: `<type>/<issue-number>-<slug>` (e.g., `feat/42-skill-timeout`)
+- Branch naming: `<type>/<issue-number>-<slug>` (e.g., `feat/11-configure-models-and-workflow`)
 - Branch types: `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `ci/`
 - Use conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`
-- All testing is local for feature branches — CI only runs on `dev` → `main` PRs
 - Do NOT merge pull requests unless explicitly instructed
+- Do NOT automatically create release PRs or merge to main — user must explicitly request
+- Always return to `dev` branch after completing any merge
 - Every change is tracked on GitHub: **issue → branch → PR → merge**
 
 ### Branch Strategy
 
 ```text
-main          ← release merges (CI runs here)
+main          ← release merges
   └── dev     ← integration branch (all feature branches merge here)
-        ├── feat/42-skill-timeout
-        ├── fix/17-voice-error
-        └── refactor/31-schema-validation
+        ├── feat/11-configure-models-and-workflow
+        ├── fix/12-template-placeholder
+        └── docs/13-update-readme
 ```
 
 - Feature branches: `feat/<issue>-<slug>` → merge to `dev`
-- Release: `dev` → `main` (PR triggers CI)
+- Release: `dev` → `main` (PR)
 - Hotfixes: `fix/<issue>-<slug>` → merge to `dev`, cherry-pick to `main` if urgent
 
 ### Milestones
@@ -179,21 +169,20 @@ main          ← release merges (CI runs here)
 
 Agent definitions live in `opencode.json` and `.opencode/agents/`:
 
-- **build** (primary): Full development work with all tools enabled
-- **plan** (primary): Analysis and planning without making changes
-- **reviewer** (subagent): Reviews code for bugs, security, and regressions
+- **build** (primary): Full development work with all tools enabled. Model: Big Pickle.
+- **plan** (primary): Analysis and planning without making changes. Model: MiMo v2.5 Free.
+- **reviewer** (subagent): Reviews code for bugs, security, and regressions. Model: default (inherits MiMo v2.5 Free).
 
 ### Skills
 
-- Load relevant skills when working on specific domains (e.g., API design, Docker, GitHub workflow)
+- Load relevant skills when working on specific domains (e.g., template design, GitHub workflow, OpenCode configuration)
 
 ### Rules for Agents
 
-All workflow rules that agents must follow are documented in this file. When configuring a project, ensure AGENTS.md contains:
+All workflow rules that agents must follow are documented in this file. This repo demonstrates the pattern that other projects should adopt:
 
 - branch strategy and naming conventions;
-- CI strategy (which PRs trigger CI, local testing requirements);
 - milestone and issue conventions;
-- development commands (test, lint, build, format);
+- template/reference file separation;
 - environment and secret-file rules;
 - any project-specific constraints or permissions.

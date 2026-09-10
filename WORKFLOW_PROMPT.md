@@ -168,8 +168,10 @@ If GitHub Actions are used:
 - use Actions for CI, tests, linting, type checking, builds, releases, and other repository automation when appropriate;
 - investigate the cause of CI failures instead of weakening checks merely to make them pass;
 - use branch-based CI: feature branches from `dev`, merge to `dev`, release PR from `dev` to `main`;
-- run CI only on `dev` → `main` PRs;
+- run CI **only** on `dev` → `main` PRs — never on feature branch PRs or push to `dev`;
 - require local testing for feature branches;
+- do NOT automatically create release PRs or merge to main — user must explicitly request;
+- always return to `dev` branch after completing any merge;
 - document local testing commands in AGENTS.md or README so contributors can verify before pushing.
 
 If .gitignore exists:
