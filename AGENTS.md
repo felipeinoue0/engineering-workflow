@@ -115,20 +115,39 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 - **Conventional commits**: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`
 - **Template/reference separation**: Root files are working examples for THIS repo; `templates/` contains generic copyable versions with placeholders
 - **Model assignments**: Big Pickle (`opencode/big-pickle`) for build, MiMo v2.6 Flash Free (`opencode/mimo-v2.6-flash-free`) for plan — configured in `opencode.json`. Verify with `opencode models` before assigning a model id: a catalog entry on models.dev does not guarantee the installed build offers it, and an unresolvable id fails at spawn rather than at config load.
+- **Bash default**: the top-level `permission` block sets `bash` to `*: "ask"`, so any command without an explicit rule prompts instead of running. OpenCode's own default is `allow`. Agents that need unattended commands list them — see the allow lists under each agent in `opencode.json`.
 
 ## Environment and Secret-File Rules
 
-- Never access `.env`, `.env.*`, or any environment/secret file without explicit permission.
-- Never run commands that reveal environment values (e.g., `cat .env`, `printenv`, `env`).
+- Never access `.env`, `.env.*`, `.envrc`, or any other environment/secret file without explicit permission.
+- Never open, read, print, summarize, quote, or send the contents of `.env`, `.env.*`, or any other environment/secret file. `.env.example` is the one exception: it holds placeholders and is safe to read.
+- Read `.env.example` with the **Read tool**, not with `cat`. Bash denies cover every `.env*` path on purpose — see the note below on why the example file is not carved out of them.
+- Never run commands that reveal environment values — `printenv`, `env`, `docker compose exec <app> env`, and the rest. `docker compose config` looks like harmless inspection but renders the *interpolated* values, keys included, so it is on the deny list for the same reason.
 - Never display, repeat, log, store, or include secret values in responses, code changes, or commits.
-- Prefer checking whether a variable exists rather than printing its value.
+- To confirm a variable is set, check for presence, never print it: run `test -n "$VAR" && echo set` in the shell that would consume it, substituting the variable's real name.
+
+### Enforcement and its limits
+
+`opencode.json` enforces the rules above at the tool level. The top-level `permission` block denies `read` and `edit` of `*.env`, `*.env.*`, and `*.envrc` while allowing `*.env.example`, and denies `bash` commands that match those paths or dump the environment (`printenv`, `env`, `docker compose config`, `docker inspect`, `docker compose exec … env`). Every agent inherits it, and each agent repeats the deny list locally so a copied project stays guarded when one file is edited in isolation.
+
+Treat it as a backstop, not as the permission. The rules match **command strings and file paths**, not intent, so they have known gaps you must not rely on your way past:
+
+- An allowed interpreter can still reach a file. `uv run python -c "print(open('.env').read())"` matches no deny pattern, because the pattern is matched against the command string, not what the command does.
+- A repo-wide `grep -rn SECRET .` ignores `.gitignore`, so it will read a `.env` that is correctly excluded from version control. Prefer the Grep tool, which is gitignore-aware.
+- The Grep *tool* has its own `permission.grep` namespace, and its patterns match the search **regex**, not the file path — so `*.env` denies cannot cover it. What protects the Grep tool is `.gitignore` excluding `.env` and `.envrc`. If your project ever stops ignoring them, the guard is gone for that tool.
+- Rules are evaluated with the **last matching pattern winning**, and agent-level rules take precedence over global ones. A broad allow placed after a narrow deny silently reinstates the leak — which is why every agent that allows `grep *` also denies `grep *.env`, `grep *.env.*`, and `grep *.envrc` explicitly, positioned *after* the allow.
+
+One consequence of last-match-wins is worth understanding before you edit these lists: a `bash` pattern matches the **whole command string**, and one command can name several files. So there is no way to allow `.env.example` while denying `.env` in the same namespace — `cat .env .env.example` matches an example allow and would print the secret. That is why the example file is carved out of `read` and `edit`, which match **one path per call**, but not out of `bash`.
 
 If the user explicitly permits reading environment configuration:
 
 1. Read only non-secret variables.
 2. Do not read or reveal variables whose names contain: `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASS`, `CREDENTIAL`, `AUTH`, `PRIVATE`, `CERT`, `COOKIE`, `WEBHOOK`, `DATABASE_URL`, `CONNECTION_STRING`.
 3. You may read safe configuration variables such as: `NODE_ENV`, `ENVIRONMENT`, `PORT`, `HOST`, `API_URL`, `DEBUG`.
-4. Never include secret values in the final answer. Refer to them only by variable name.
+4. Do not reveal the values of ambiguous variables. Ask for permission before reading them.
+5. If a file holds both safe and secret variables, read only the explicitly approved safe variables.
+6. Never include secret values in the final answer. Refer to them only by variable name.
+7. Prefer checking whether a variable exists rather than printing its value.
 
 ## Development Workflow
 
@@ -185,6 +204,18 @@ these three. `backend`, `frontend`, and `visual` ship as templates under
 ### Skills
 
 - Load relevant skills when working on specific domains (e.g., template design, GitHub workflow, OpenCode configuration)
+
+### Session Memory (progress file)
+
+- At the START of every new chat: read `.opencode/progress.md` (if it exists) and
+  resume from its "Next action" — this is how long-running work survives between
+  sessions. If the file references an issue/branch/PR, continue that work unless
+  the user says otherwise.
+- During work: update the file after each milestone (issue created, branch
+  renamed, code done, tests run, PR opened, merged).
+- Keep it small: prune completed detail to one line; cap at ~80–100 lines;
+  never store secrets/tokens/credentials; it is gitignored and must never be
+  committed.
 
 ### Rules for Agents
 

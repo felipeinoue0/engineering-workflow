@@ -13,6 +13,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+.envrc
 
 # Node
 node_modules/
@@ -51,3 +52,7 @@ docker-compose.override.yml
 
 # OpenCode
 .opencode/node_modules/
+# OpenCode session memory — agent-local progress file. It records in-flight work
+# (issue, branch, next action), which is per-machine and per-session by nature,
+# so it is never committed. This line is already here; no need to add it again.
+.opencode/progress.md

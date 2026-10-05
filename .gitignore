@@ -15,3 +15,8 @@ node_modules/
 # Environment
 .env
 .env.*
+!.env.example
+.envrc
+
+# OpenCode session memory — agent-local progress file, never committed.
+.opencode/progress.md
