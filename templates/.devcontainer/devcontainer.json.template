@@ -11,7 +11,7 @@
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "forwardPorts": [8000, 5173],
-  "postCreateCommand": "<install-command>",
+  "postCreateCommand": "npm install -g opencode-ai && gh auth setup-git && <install-command>",
   "customizations": {
     "vscode": {
       "extensions": [

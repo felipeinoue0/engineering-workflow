@@ -41,7 +41,7 @@
     },
     "plan": {
       "mode": "primary",
-      "model": "opencode/mimo-v2.5-free",
+      "model": "opencode/mimo-v2.6-flash-free",
       "prompt": "You are a software architect for the engineering-workflow template library. Analyze requirements, explore the codebase, and create detailed implementation plans. Do not make any changes. Output: Goal, Files to modify, Dependencies, Risks, Steps.",
       "permission": {
         "edit": "deny",

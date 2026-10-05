@@ -85,6 +85,9 @@ docker compose logs -f       # View logs
 
 The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 
+OpenCode and GitHub CLI are auto-installed by the Dev Container's `postCreateCommand`.
+For local development, install OpenCode manually: `npm install -g opencode-ai`
+
 ### What the agent CAN do
 
 - Run backend commands (package manager, language runtime)

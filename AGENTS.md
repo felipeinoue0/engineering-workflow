@@ -114,7 +114,7 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 - **Issue-first workflow**: No code without an issue — open/organize, create branch, build, test, PR
 - **Conventional commits**: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`
 - **Template/reference separation**: Root files are working examples for THIS repo; `templates/` contains generic copyable versions with placeholders
-- **Model assignments**: Big Pickle (`opencode/big-pickle`), MiMo v2.5 Free (`opencode/mimo-v2.5-free`) — configured in `opencode.json`
+- **Model assignments**: Big Pickle (`opencode/big-pickle`) for build, MiMo v2.6 Flash Free (`opencode/mimo-v2.6-flash-free`) for plan — configured in `opencode.json`. Verify with `opencode models` before assigning a model id: a catalog entry on models.dev does not guarantee the installed build offers it, and an unresolvable id fails at spawn rather than at config load.
 
 ## Environment and Secret-File Rules
 

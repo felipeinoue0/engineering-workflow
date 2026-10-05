@@ -34,9 +34,9 @@ engineering-workflow/
 
 ## Prerequisites
 
-- [OpenCode](https://opencode.ai) installed
-- [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`)
+- [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Dev Container which auto-configures this
 - Git configured
+- OpenCode — auto-installed by the Dev Container; for local use, see [opencode.ai/docs](https://opencode.ai/docs)
 
 ## 6-Phase Methodology
 
