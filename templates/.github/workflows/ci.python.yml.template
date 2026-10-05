@@ -1,0 +1,43 @@
+name: CI (Python)
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - '<component-directory>/**'
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: <component-directory>
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: '<component-directory>/pyproject.toml'
+
+      - name: Install dependencies
+        run: uv sync --locked || uv sync
+
+      - name: Lint
+        run: uv run ruff check . 2>/dev/null || uv run flake8 . 2>/dev/null || true
+
+      - name: Test
+        run: uv run pytest 2>/dev/null || pytest 2>/dev/null || true

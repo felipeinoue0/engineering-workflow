@@ -1,0 +1,194 @@
+name: CI
+
+# Action majors below are pinned deliberately. Bump them as a reviewed change:
+#   actions/checkout        v7.0.1
+#   actions/setup-node      v7.0.0
+#   astral-sh/setup-uv     v10.2.0
+#
+# checkout v7 and setup-node v7 require runner >= v2.327.1. On a self-hosted
+# runner older than that these steps fail with an opaque error rather than a
+# version complaint -- if you use self-hosted runners, upgrade first.
+#
+# `npm ci` and `uv sync --locked` are not interchangeable with their unlocked
+# forms. Both unlocked variants re-resolve and REWRITE the lockfile when it
+# has drifted from the manifest, so a dependency change nobody reviewed becomes
+# a green build. The locked forms fail on drift instead.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      # Keep these in sync with the working-directory values below. A hardcoded
+      # path here that the working-directory does not use makes the workflow
+      # valid but never triggered -- a silent no-op CI.
+      - "<backend-directory>/**"
+      - "<frontend-directory>/**"
+      - ".github/workflows/**"
+      - "package.json"
+      - "package-lock.json"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  backend-check:
+    name: Backend (syntax check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # No actions/setup-python: uv provisions the interpreter itself. Running
+      # both leaves two tools owning the Python version, and they disagree.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Sync dependencies (locked)
+        run: uv sync --locked
+        working-directory: <backend-directory>
+
+      - name: Syntax check
+        run: uv run python -m py_compile <entry-point>
+        working-directory: <backend-directory>
+
+  backend-test:
+    name: Backend (pytest)
+    runs-on: ubuntu-latest
+
+    # Uncomment if your tests need a database or cache. A test suite that
+    # reaches for Postgres without a service fails on connection refused, which
+    # reads like a code bug rather than a missing service.
+    #
+    # Substitute the image for your database -- the pgvector build below carries
+    # the vector extension. The health checks matter: without them the suite can
+    # start querying before the service is accepting connections, which is a
+    # flake you will chase for an afternoon.
+    #
+    # services:
+    #   postgres:
+    #     image: pgvector/pgvector:pg16
+    #     env:
+    #       POSTGRES_USER: postgres
+    #       POSTGRES_PASSWORD: mysecretpassword   # CI only -- never a real secret
+    #       POSTGRES_DB: postgres
+    #     ports:
+    #       - 5432:5432
+    #     options: >-
+    #       --health-cmd "pg_isready -U postgres"
+    #       --health-interval 5s
+    #       --health-timeout 5s
+    #       --health-retries 10
+    #   redis:
+    #     image: redis:7
+    #     ports:
+    #       - 6379:6379
+    #     options: >-
+    #       --health-cmd "redis-cli ping"
+    #       --health-interval 5s
+    #       --health-timeout 5s
+    #       --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Sync dependencies (locked)
+        run: uv sync --locked
+        working-directory: <backend-directory>
+
+      - name: Run tests
+        run: uv run pytest -q || test $? -eq 5
+        working-directory: <backend-directory>
+
+  frontend-lint:
+    name: Frontend (lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: <frontend-directory>/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: <frontend-directory>
+
+      - name: Lint
+        run: npm run lint
+        working-directory: <frontend-directory>
+
+  frontend-build:
+    name: Frontend (typecheck + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: <frontend-directory>/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: <frontend-directory>
+
+      - name: Build
+        run: npm run build
+        working-directory: <frontend-directory>
+
+  # Uncomment once you have an e2e suite. Left commented because it needs a
+  # `test:e2e` script that not every project has -- an active job calling a
+  # missing script fails on every PR, which trains people to ignore red.
+  # lint and build are active above because every frontend project has those.
+  #
+  # frontend-e2e:
+  #   name: Frontend (Playwright e2e)
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #
+  #     - name: Set up Node.js
+  #       uses: actions/setup-node@v7
+  #       with:
+  #         node-version: "22"
+  #         cache: "npm"
+  #         cache-dependency-path: <frontend-directory>/package-lock.json
+  #
+  #     - name: Install dependencies
+  #       run: npm ci
+  #       working-directory: <frontend-directory>
+  #
+  #     # --with-deps installs the OS libraries Chromium needs. Without it the
+  #     # browser download succeeds and every test then fails to launch.
+  #     - name: Install Playwright browsers
+  #       run: npx playwright install --with-deps chromium
+  #       working-directory: <frontend-directory>
+  #
+  #     - name: Run e2e tests
+  #       run: npm run test:e2e
+  #       working-directory: <frontend-directory>
