@@ -229,5 +229,5 @@ git remote prune origin
 ### Environment Notes
 
 - Package manager: use whatever the project uses (uv, pip, poetry, npm, etc.)
-- `gh` CLI is authenticated and its credentials persist across devcontainer rebuilds
+- `gh` CLI is authenticated; in a containerized project, credentials come from `GH_TOKEN`/`GITHUB_TOKEN` forwarded at runtime, so they are never baked into the image
 - Never access secret files (`.env`, etc.) without explicit permission

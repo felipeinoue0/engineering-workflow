@@ -14,7 +14,7 @@ Inspect the repository and identify:
 - existing AGENTS.md files;
 - .opencode/ configuration and agent definitions;
 - opencode.json, opencode.jsonc, or .opencode/opencode.json;
-- Dev Container configuration;
+- container dev-environment configuration (Dockerfile, docker-compose);
 - package.json and the package manager;
 - README and other documentation;
 - GitHub Actions workflows;
@@ -96,7 +96,7 @@ Project-specific configuration may include:
 - labels and tags;
 - package manager and lockfile;
 - development commands;
-- Dev Container setup;
+- container dev-environment setup (optional — only if the project uses one);
 - GitHub CLI requirements;
 - OpenCode installation or verification;
 - GitHub Actions requirements;
@@ -148,17 +148,17 @@ If .opencode/agents/ already exists:
 
 When updating workflow files across multiple repos, update templates first, then reference files, then configured projects. Validate consistency across all repos. Commit and push each repo separately.
 
-If the project uses a Dev Container:
+If the project uses a containerized dev environment (Docker Compose):
 
 - keep setup reproducible;
 - verify Node.js, npm, GitHub CLI, and OpenCode when required;
 - use the repository's package manager and lockfile;
 - document authentication without storing credentials;
+- forward GitHub tokens at runtime (`GH_TOKEN` and `GITHUB_TOKEN`) instead of baking them into the image;
 - make setup easy for a new contributor to follow;
-- move repeated manual setup steps into the container when practical;
-- verify that the postCreateCommand installs all required tools and dependencies;
-- document any manual setup steps that remain after container creation;
-- when a custom Dockerfile is used, verify it builds successfully and includes all required dependencies.
+- move repeated manual setup steps into the image when practical;
+- verify the Dockerfile builds successfully and includes all required dependencies;
+- document any manual setup steps that remain after container creation.
 
 If GitHub Actions are used:
 
@@ -195,7 +195,7 @@ Find:
 - unclear instructions;
 - steps that caused wasted time;
 - CI failures that could be prevented;
-- setup steps that should move into the Dev Container;
+- setup steps that should move into the container dev environment;
 - tasks that should become scripts or GitHub Actions;
 - tasks that could safely use parallel agents;
 - rules in this workflow that are too specific, redundant, or ineffective;
@@ -240,7 +240,7 @@ Requirements:
 - prefer short, conditional rules;
 - prefer automation over long instructions;
 - keep parallel-agent usage conditional;
-- keep issue, branch, CI, pull request, milestone, README, Dev Container, .gitignore, and testing practices;
+- keep issue, branch, CI, pull request, milestone, README, container dev-environment, .gitignore, and testing practices;
 - keep project-specific values outside this workflow;
 - make the workflow idempotent so it can be run repeatedly;
 - do not silently remove an existing rule;
@@ -309,6 +309,12 @@ Before finishing:
 Do not create a new global workflow prompt. Maintain and improve the existing canonical workflow.
 
 CHANGELOG
+
+- 2026-10-05
+  Problem: The library shipped a Dev Container template, but the template library itself does not run in a container, the devcontainer referenced a docker-compose file that was never shipped, and a GitHub token forwarded into a dev container had no template that supported it.
+  Improvement: Replaced the devcontainer template with a topology-neutral Docker Compose template plus Dockerfile and token-resolution script templates, made the compose target set opt-in via the Makefile template, and corrected the runtime-environment claims in the documentation.
+  Reusable reason: Consumers run the dev environment either directly or in a container, so the container path must be optional and topology-neutral. Projects that export GH_TOKEN rather than GITHUB_TOKEN fail inside the container with an unauthenticated gh, which looks like a broken CLI rather than a missing environment variable.
+  Requirement: Conditional.
 
 - 2026-09-09
   Problem: WORKFLOW_PROMPT.md did not explicitly state that AGENTS.md is the primary source of project-specific rules for agents, and agents may not follow workflow rules if they are only in .opencode/instructions/workflow.md.

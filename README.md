@@ -39,9 +39,9 @@ the reference files do not, and the secret-file guard still denies real secrets.
 
 ## Prerequisites
 
-- [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Dev Container which auto-configures this
+- [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Docker Compose template if your project runs its dev environment in a container
 - Git configured
-- OpenCode — auto-installed by the Dev Container; for local use, see [opencode.ai/docs](https://opencode.ai/docs)
+- OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs)
 
 ## 6-Phase Methodology
 
@@ -63,7 +63,10 @@ The workflow follows a structured approach:
 | `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
-| `Makefile.template` | `make check` target running every check in one command |
+| `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
+| `Dockerfile.template` | Dev image definition for projects that want a containerized dev environment |
+| `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, infra services commented out |
+| `scripts/resolve-gh-token.sh` | Resolves `GH_TOKEN` or `GITHUB_TOKEN` for the container without echoing values |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual) |
 | `.opencode/instructions/*.template` | Workflow and testing conventions |
@@ -71,7 +74,6 @@ The workflow follows a structured approach:
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
 | `.github/pull_request_template.md.template` | PR template |
-| `.devcontainer/devcontainer.json.template` | Dev Container configuration |
 | `.gitignore.template` | Comprehensive gitignore |
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
 
@@ -87,11 +89,15 @@ template without filling these produces a valid-looking but silent no-op.
 | `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Frontend path (e.g. `frontend`) |
 | `<entry-point>` | `ci.yml.template` | Backend entry module (e.g. `main.py`) |
 | `<your-github-username>` | `CODEOWNERS.template`, issue/PR templates, `workflow.md.template` | GitHub handle for `ASSIGNEE` and code review |
-| `<install-command>` | `devcontainer.json.template` | Project dependency install command |
 | `<package-manager>` | `AGENTS.md.template` | `uv`, `poetry`, `npm`, etc. |
 | `<backend-test-command>`, `<frontend-test-command>`, `<backend-lint-command>`, `<frontend-lint-command>`, `<frontend-build-command>` | `testing.md.template`, `Makefile.template` | Real commands from your project |
 | `<run-dev-command>`, `<run-migrations>` | `AGENTS.md.template` | Commands for local development |
 | `<env-file-path>` | `AGENTS.md.template` | Path to your env file (never its contents) |
+| `<base-image>` | `Dockerfile.template` | Base image for your stack (e.g. `node:20-slim`, `python:3.12-slim`) |
+| `<install-command>` | `Dockerfile.template` | Dependency install command run at image build time |
+| `<sys-packages>` | `Dockerfile.template` | OS packages your project needs (commented out by default) |
+| `<host-port>`, `<container-port>` | `docker-compose.yml.template` | Ports to publish from the dev container |
+| `<version>` | `docker-compose.yml.template` | Image tag for any infra service you enable |
 
 Verify nothing is left before committing:
 

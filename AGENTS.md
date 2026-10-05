@@ -18,7 +18,7 @@ Provide starter templates and a structured methodology that any project can adop
 - CI: GitHub Actions (`.github/workflows/`)
 - Agents: OpenCode agent definitions (`.opencode/agents/`)
 - Instructions: OpenCode instruction files (`.opencode/instructions/`)
-- Development: Dev Containers (reference only, not required for this repo)
+- Development: Docker Compose (optional template for consumer projects; not used by this repo)
 
 ### Core Architecture
 
@@ -65,7 +65,9 @@ engineering-workflow/
 │   ├── Makefile.template
 │   ├── .opencode/
 │   ├── .github/
-│   ├── .devcontainer/
+│   ├── Dockerfile.template
+│   ├── docker-compose.yml.template
+│   ├── scripts/
 │   ├── .gitignore.template
 │   └── dependabot.yml.template
 └── .github/                  # GitHub config for THIS repo
@@ -104,9 +106,13 @@ Runs `scripts/validate.py`, which asserts:
 | Shipped CI optional blocks are valid | The commented-out `services:` and e2e job still parse when uncommented, and keep their health checks — nobody executes commented lines, so they rot unnoticed |
 | `.opencode/.gitignore` is not self-ignored | A guard that ignores itself is dropped on clone, silently un-shipping the rule |
 | Dependabot targets `dev`, not the default branch | Its default is the repo's *default* branch, which would put release PRs on `main` and bypass the integration branch |
+| no devcontainer artifacts ship | The devcontainer solution is gone from every shipped file — docs that still name it advertise a setup a copying project cannot reproduce |
+| compose template forwards both GitHub tokens | `docker-compose.yml.template` interpolates `GH_TOKEN` *and* `GITHUB_TOKEN` at runtime — forwarding only one silently breaks the projects that set the other, and the failure surfaces as an unauthenticated `gh` inside the container, not as a config error |
+| compose optional blocks are valid | The commented-out Postgres and Redis services still parse when uncommented, and keep their health checks — nobody executes commented lines, so they rot unnoticed |
+| no literal GitHub token value ships | No template contains a 30+ character token assigned to `GH_TOKEN`/`GITHUB_TOKEN` — a pasted real token would authenticate from the image into every project that copies the template, and the check is the only thing standing between that typo and a published secret |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
-The last three are regression guards for footguns this repo has already shipped once. The last one guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
+The last six are regression guards for footguns this repo has already shipped once. The last one guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
 
 ### Ad-hoc Checks
 
@@ -123,7 +129,7 @@ python3 -c "import json; json.load(open('templates/opencode.json.template'))"
 
 ## Runtime Environment
 
-The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
+The AI agent (opencode) runs at the workspace root (no devcontainer required for this repository).
 
 ### What the agent CAN do
 
@@ -134,9 +140,9 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 
 ### What the agent CANNOT do
 
-- Run `docker` or `docker compose` commands (not available inside the container)
+- Run `docker` or `docker compose` commands (not available in this environment)
 - Access the Docker socket
-- Modify the host filesystem (only the workspace is writable)
+- Modify the host filesystem beyond the workspace
 
 ## Key Conventions
 
@@ -147,6 +153,7 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 - **Template/reference separation**: Root files are working examples for THIS repo; `templates/` contains generic copyable versions with placeholders
 - **Model assignments**: Big Pickle (`opencode/big-pickle`) for build, MiMo v2.6 Flash Free (`opencode/mimo-v2.6-flash-free`) for plan — configured in `opencode.json`. Verify with `opencode models` before assigning a model id: a catalog entry on models.dev does not guarantee the installed build offers it, and an unresolvable id fails at spawn rather than at config load.
 - **Bash default**: the top-level `permission` block sets `bash` to `*: "ask"`, so any command without an explicit rule prompts instead of running. OpenCode's own default is `allow`. Agents that need unattended commands list them — see the allow lists under each agent in `opencode.json`.
+- **GitHub credentials**: `GH_TOKEN` or `GITHUB_TOKEN` — either name works. Neither is defined here: values belong in the host environment and reach a container only through the runtime interpolation in `templates/docker-compose.yml.template`. `workflow.md` names these variables, so a copied project knows which ones to set.
 
 ## Environment and Secret-File Rules
 

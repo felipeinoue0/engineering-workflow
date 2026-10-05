@@ -19,6 +19,7 @@ import fnmatch
 import json
 import re
 import sys
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -103,7 +104,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/ISSUE_TEMPLATE/feature_request.md.template": ["<your-github-username>"],
     "templates/dependabot.yml.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/Makefile.template": ["<backend-test-command>", "<frontend-lint-command>", "<backend-directory>"],
-    "templates/.devcontainer/devcontainer.json.template": ["<install-command>"],
+    "templates/docker-compose.yml.template": ["<project-name>", "<host-port>", "<container-port>", "<version>", "<db-user>", "<db-password>", "<db-name>", "<db-host-port>", "<redis-host-port>"],
+    "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
     "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
     "templates/.opencode/agents/frontend.md.template": ["<frontend-directory>"],
     "templates/.opencode/instructions/testing.md.template": ["<backend-test-command>", "<frontend-test-command>"],
@@ -979,6 +981,136 @@ def check_ci_template_optional_blocks_are_valid() -> list[str]:
     return failures
 
 
+
+
+def check_no_devcontainer_artifacts() -> list[str]:
+    failures: list[str] = []
+    devcontainer_path = Path("templates/.devcontainer")
+    if devcontainer_path.exists():
+        failures.append("templates/.devcontainer/ still exists — delete it")
+    for root, _, files in os.walk("templates"):
+        for fn in files:
+            try:
+                p = os.path.join(root, fn)
+                if os.path.isfile(p) and not fn.endswith((".png", ".jpg", ".jpeg", ".svg", ".ico")):
+                    with open(p, encoding="utf-8", errors="ignore") as fh:
+                        if "devcontainer" in fh.read().lower():
+                            failures.append(f"{p} still references devcontainer")
+                            break
+            except Exception:
+                pass
+    return failures
+
+
+def check_compose_forwards_both_tokens() -> list[str]:
+    failures: list[str] = []
+    p = Path("templates/docker-compose.yml.template")
+    if not p.exists():
+        failures.append("templates/docker-compose.yml.template missing")
+        return failures
+    text = p.read_text()
+    if "GH_TOKEN=${GH_TOKEN:-}" not in text:
+        failures.append("compose template missing GH_TOKEN forwarding")
+    if "GITHUB_TOKEN=${GITHUB_TOKEN:-}" not in text:
+        failures.append("compose template missing GITHUB_TOKEN forwarding")
+    return failures
+
+
+def check_compose_optional_blocks_are_valid() -> list[str]:
+    """The compose template's commented-out infra must stay valid when uncommented.
+
+    Postgres and Redis ship commented out, because enabling them unconditionally
+    would break the projects that need neither -- and most do not. The cost is
+    that nobody executes those lines, so they rot: an image tag that stops
+    existing, a health check dropped, a nested key left one space short of its
+    parent. It surfaces only for the one person who needs the service, at the
+    moment they uncomment it.
+
+    Same reasoning as the CI template's optional blocks, so the same textual
+    approach: extract each commented block and assert its structure. No YAML
+    library is needed, and none is available -- CI installs nothing.
+    """
+    failures: list[str] = []
+    rel = "templates/docker-compose.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+
+    def block_after(marker: str) -> list[str]:
+        """Collect the comment lines that follow a `# marker:` line."""
+        out: list[str] = []
+        collecting = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped == marker:
+                collecting = True
+                continue
+            if not collecting:
+                continue
+            if not stripped:
+                out.append("")
+                continue
+            if stripped.startswith("#"):
+                out.append(stripped)
+                continue
+            break
+        return out
+
+    for name in ("db", "redis"):
+        block = block_after(f"# {name}:")
+        if not block:
+            failures.append(f"{rel}: no commented `#{name}:` service block found")
+            continue
+        body = "\n".join(block)
+        if "image:" not in body:
+            failures.append(f"{rel}: commented {name} service has no `image:`")
+        # A dependency with no health check races whatever waits on it: compose
+        # reports the container as started before the database accepts queries,
+        # and the first migration fails for a reason that looks like a bug.
+        if "healthcheck:" not in body:
+            failures.append(
+                f"{rel}: commented {name} service has no `healthcheck:` — "
+                f"a dependency without one races the container that depends on it"
+            )
+        for key in ("test:", "interval:", "timeout:", "retries:"):
+            if key not in body:
+                failures.append(f"{rel}: commented {name} healthcheck is missing {key!r}")
+        if "ports:" not in body:
+            failures.append(f"{rel}: commented {name} service has no `ports:` entry")
+
+    # The named volume the db service mounts has to be declared, or the service
+    # starts on an anonymous volume and the data is gone with the container.
+    volumes = block_after("# volumes:")
+    if not volumes:
+        failures.append(f"{rel}: no commented `# volumes:` block found")
+    elif "pgdata:" not in "\n".join(volumes):
+        failures.append(
+            f"{rel}: commented volumes block does not declare `pgdata` — "
+            f"the db service mounts it, and an undeclared named volume is dropped"
+        )
+    return failures
+
+
+def check_no_literal_github_token_in_shipped_files() -> list[str]:
+    failures: list[str] = []
+    for root, _, files in os.walk("templates"):
+        for fn in files:
+            try:
+                p = os.path.join(root, fn)
+                if os.path.isfile(p) and fn.endswith((".yml", ".yaml", ".json", ".sh", ".md", ".env", ".template", ".txt")):
+                    with open(p, encoding="utf-8", errors="ignore") as fh:
+                        t = fh.read()
+                        if re.search(r'GH_TOKEN\s*=\s*[A-Za-z0-9_\-]{30,}', t):
+                            failures.append(f"{p} contains literal GH_TOKEN value")
+                        if re.search(r'GITHUB_TOKEN\s*=\s*[A-Za-z0-9_\-]{30,}', t):
+                            failures.append(f"{p} contains literal GITHUB_TOKEN value")
+            except Exception:
+                pass
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -994,6 +1126,10 @@ CHECKS = [
     ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
     (".opencode/.gitignore is not self-ignored", check_opencode_gitignore_not_self_ignored),
     ("dependabot targets dev, not the default branch", check_dependabot_targets_dev),
+    ("no devcontainer artifacts ship", check_no_devcontainer_artifacts),
+    ("compose template forwards both GitHub tokens", check_compose_forwards_both_tokens),
+    ("compose optional blocks are valid", check_compose_optional_blocks_are_valid),
+    ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 

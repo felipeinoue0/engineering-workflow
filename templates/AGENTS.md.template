@@ -29,7 +29,7 @@
 - Authentication: <auth method>
 - Vector search: <vector DB or extension, if applicable>
 - AI: <LLM API, if applicable>
-- Development: Docker and Dev Containers
+- Development: Docker Compose (optional)
 
 ### Core Architecture
 
@@ -73,11 +73,11 @@ npm run build                # Build for production
 npm run lint                 # Lint code
 ```
 
-### Docker Compose (Full Stack)
+### Docker Compose (optional)
 
 ```bash
-docker compose up -d         # Start all services
-docker compose down          # Stop all services
+docker compose up -d         # Start services (if defined)
+docker compose down          # Stop services
 docker compose logs -f       # View logs
 ```
 
@@ -94,15 +94,14 @@ performs. Add every new check to that one target.
 
 ## Runtime Environment
 
-The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
+The AI agent (opencode) runs at the workspace root. A container is optional, not assumed.
 
-OpenCode and GitHub CLI are auto-installed by the Dev Container's `postCreateCommand`.
-For local development, install OpenCode manually: `npm install -g opencode-ai`
+Install OpenCode and GitHub CLI as needed for your environment.
 
 ### What the agent CAN do
 
-- Run backend commands (package manager, language runtime)
-- Run frontend commands (npm, npx, node)
+- Run backend commands (package manager, language runtime) if applicable
+- Run frontend commands (npm, npx, node) if applicable
 - Run git and GitHub CLI commands
 - Access services at forwarded ports
 
@@ -129,6 +128,7 @@ Backend reads from `<env-file-path>` (gitignored):
 ## Key Conventions
 
 - **Assignee**: `<your-github-username>` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
+- **GitHub credentials**: `GH_TOKEN` or `GITHUB_TOKEN` — either name works. Do not set either here: values belong in the host environment, and reach a container only through the runtime interpolation in `docker-compose.yml.template`. `workflow.md` names these variables, so whoever configures the project knows which ones to set.
 - Linting: <linter name> for <which parts>
 - Testing: <test framework> for <which parts>
 - CI: GitHub Actions runs lint + build + test on `dev` → `main` PRs only — never on feature branch PRs or push to `dev`

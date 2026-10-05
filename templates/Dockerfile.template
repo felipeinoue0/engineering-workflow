@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1.6
+
+# Base image placeholder — replace with the image appropriate for your project.
+# Examples: node:20-slim, python:3.12-slim, ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+ARG BASE_IMAGE=<base-image>
+
+FROM ${BASE_IMAGE}
+
+# Install system dependencies as needed.
+# RUN apt-get update && apt-get install -y --no-install-recommends <sys-packages> && rm -rf /var/lib/apt/lists/*
+
+# Set working directory.
+WORKDIR /workspace
+
+# Install dependencies as needed by your project.
+# <install-command>
+
+# Entry point defaults to shell; overridden by compose `command`.
+CMD ["bash"]

@@ -32,7 +32,7 @@ Delete any line that does not apply to your project.
 - **Background jobs**: <job system> (e.g., Celery, Bull)
 - **Auth**: <auth method> (e.g., JWT, OAuth2, session-based)
 - **AI/LLM**: <LLM API> (e.g., OpenAI, Anthropic, local model)
-- **Dev environment**: Docker and Dev Containers (or describe your setup)
+- **Dev environment**: Docker Compose, a local toolchain, or whatever your project actually uses
 
 ## Architecture
 
@@ -85,7 +85,7 @@ Fill in the commands your project uses. Delete any line that does not apply.
 Add any constraints, conventions, or context the agent should know. This becomes part of "Key Conventions" in AGENTS.md.
 
 Examples:
-- "This project runs inside a Dev Container — the agent cannot run Docker commands."
+- "The dev environment runs in Docker Compose; credentials reach the container as environment variables, never in the image."
 - "Uses UUID primary keys for all tables."
 - "All API endpoints require authentication except /health."
 - "Code must pass `ruff` linting before commits."
