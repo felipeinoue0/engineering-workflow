@@ -38,7 +38,7 @@ the workflow itself follows the dev→main pattern it teaches.
 ### B — Model Configuration and Workflow Adoption
 | Issue | Title | Branch | PR |
 |-------|-------|--------|----|
-| #11 | Configure agent models and adopt dev→main workflow | `feat/11-configure-models-and-workflow` | — |
+| #11 ✅ | Configure agent models and adopt dev→main workflow | `feat/11-configure-models-and-workflow` | #37 ✅ |
 
 ### C — Template Quality and Consistency
 | Issue | Title | Branch | PR |
@@ -72,7 +72,7 @@ the workflow itself follows the dev→main pattern it teaches.
 | Milestone | Status |
 |-----------|--------|
 | A — Foundation and Configuration | ✅ done (issues #1, #3, #5, #8, #10) |
-| B — Model Configuration and Workflow Adoption | in progress (issue #11) |
+| B — Model Configuration and Workflow Adoption | ✅ done (issue #11, #36, PR #37) |
 | C — Template Quality and Consistency | pending |
 | D — Documentation and Onboarding | pending |
 | E — Workflow Refinement | pending |

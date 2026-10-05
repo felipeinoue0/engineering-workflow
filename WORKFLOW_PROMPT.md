@@ -276,6 +276,19 @@ Each changelog entry must include:
 - whether it is mandatory or conditional.
 
 Use the following format:
+## Phase 5: Harvest improvements back to engineering-workflow
+
+When a consumer project you just configured produces a reusable improvement to this workflow (a rule, a check, a script, or a guard that would have prevented the same mistake in any other project), open an issue in the `engineering-workflow` repository describing:
+
+- **What you observed** — the footgun, friction, or gap
+- **What you changed in the consumer project** — the concrete fix
+- **Why it's reusable** — why the next project would benefit
+- **How you would port it** — which templates/reference files in `engineering-workflow` change, and whether it needs a new validator check
+- **Requirement** — mandatory or conditional
+
+Open the issue before closing out the consumer project's work, and if you actually port it, apply the change to `engineering-workflow` in the same spirit: apply to templates first, reference files second, then validate with `make check`. Improvements are not optional — if you notice a reusable fix, you are expected to capture it.
+
+Do not keep reusable improvements siloed in a single project.
 
 CHANGELOG
 
@@ -310,6 +323,11 @@ Do not create a new global workflow prompt. Maintain and improve the existing ca
 
 CHANGELOG
 
+- 2026-10-05
+  Problem: This workflow library drew lessons from other AI-agent setups, but did not record its provenance, its deliberate exclusions, or its rationale for diverging. Without provenance, future maintainers cannot judge whether an observed change is a regression against a source of truth or a genuine improvement.
+  Improvement: Recorded provenance (ported patterns from `ai-code-evaluation-platform` where applicable: secret-file enforcement + session memory (#22), CI hardening with pinned actions and lockfile enforcement (#26), explicit issue close on dev merge and linking-only Closes (#28); deliberately excluded: Docker/K8s/devspace tooling, `mise.toml`, and the stale `setup-uv@v7` action pin in favour of `v10`). Added an explicit "harvest improvements back to engineering-workflow" step to feed lessons learned back into the canonical templates.
+  Reusable reason: Any template library that copies patterns from an existing project must document what it borrows, what it rejects and why, and how it feeds improvements home. That prevents cargo-culting, keeps the canonical source maintainable, and stops the same footgun being solved ten times.
+  Requirement: Conditional.
 - 2026-10-05
   Problem: The library shipped a Dev Container template, but the template library itself does not run in a container, the devcontainer referenced a docker-compose file that was never shipped, and a GitHub token forwarded into a dev container had no template that supported it.
   Improvement: Replaced the devcontainer template with a topology-neutral Docker Compose template plus Dockerfile and token-resolution script templates, made the compose target set opt-in via the Makefile template, and corrected the runtime-environment claims in the documentation.
