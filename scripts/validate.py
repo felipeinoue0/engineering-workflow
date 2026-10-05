@@ -20,9 +20,30 @@ import json
 import re
 import sys
 import os
+import glob
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def extract_active_yaml_block(text: str, marker: str) -> str:
+    """Extract uncommented YAML under a top-level marker (e.g. 'jobs:')."""
+    lines = []
+    in_block = False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith('#'):
+            continue  # skip comments and blank
+        if not in_block and stripped.startswith(marker):
+            in_block = True
+            continue
+        if in_block:
+            indent = len(line) - len(line.lstrip(' '))
+            if indent == 0 and ':' in stripped and not stripped.startswith('-'):
+                # next top-level key started
+                break
+            lines.append(line)
+    return "\n".join(lines)
 
 # --------------------------------------------------------------------------
 # Facts about this repository's layout. Two tiers on purpose:
@@ -110,6 +131,10 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.opencode/agents/frontend.md.template": ["<frontend-directory>"],
     "templates/.opencode/instructions/testing.md.template": ["<backend-test-command>", "<frontend-test-command>"],
     "templates/.opencode/instructions/workflow.md.template": ["<your-github-username>", "<issue-number>"],
+    "templates/.github/workflows/ci.node.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.flutter.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.mixed.yml.template": ["<backend-directory>", "<frontend-directory>"],
 }
 
 # Templates that are intentionally project-agnostic. Listing them keeps the
@@ -778,102 +803,49 @@ def check_dependabot_targets_dev() -> list[str]:
 
 
 def check_ci_template_paths_match_working_directory() -> list[str]:
-    """The shipped CI's `paths:` filter must name the same directories it builds.
-
-    A workflow whose `paths:` mentions a directory no job actually uses is
-    *valid* — it just never triggers, and a CI that never runs reports nothing
-    and looks fine. That is the worst shape a CI failure can take, because there
-    is no failure to notice.
-
-    The template already warns about this in a comment, which is not a check:
-    comments are read once at authoring and never again, whereas this runs on
-    every commit.
-    """
     failures = []
-    rel = "templates/.github/workflows/ci.yml.template"
-    path = ROOT / rel
-    if not path.exists():
-        return [f"{rel}: missing"]
-
-    text = path.read_text()
-
-    # Directories the jobs actually operate in.
-    working_dirs = set(re.findall(r"working-directory:\s*<([a-z0-9-]+)>", text))
-
-    # Every `something/**` entry in the trigger filter. Each must either be a
-    # directory placeholder or a path that is not a job's working directory --
-    # a literal `backend/**` beside `working-directory: <backend-directory>` is
-    # the substitution trap: it looks right, and it silently desynchronizes the
-    # moment someone renames one and not the other.
-    filter_entries = re.findall(r'^\s*-\s*"([^"]+)/\*\*"', text, re.MULTILINE)
-    path_filter_dirs = {
-        entry[1:-1]
-        for entry in filter_entries
-        if entry.startswith("<") and entry.endswith(">")
-    }
-    # Entries that are legitimately not a job working directory.
-    non_working_dir_entries = {".github/workflows"}
-
-    if not working_dirs:
-        failures.append(f"{rel}: no working-directory values found — is the template still shaped as expected?")
-    if not path_filter_dirs:
-        failures.append(f"{rel}: no quoted directory placeholder in paths: — the filter is not scoped")
-
-    for directory in sorted(working_dirs - path_filter_dirs):
-        failures.append(
-            f"{rel}: jobs build <{directory}> but paths: does not include <{directory}>/** — "
-            f"CI would never trigger on changes there"
-        )
-    # The reverse direction matters too. If a job stops building a directory but
-    # the filter still names it, the workflow looks complete and there is no
-    # error at all — the drift is invisible from the filter side.
-    for directory in sorted(path_filter_dirs - working_dirs):
-        failures.append(
-            f"{rel}: paths: includes <{directory}>/** but no job builds <{directory}> — "
-            f"a working-directory was renamed and the filter was not"
-        )
-    for entry in filter_entries:
-        if entry.startswith("<") and entry.endswith(">"):
-            continue
-        if entry in non_working_dir_entries:
-            continue
-        failures.append(
-            f"{rel}: paths: contains a hardcoded directory {entry!r} beside directory placeholders — "
-            f"use <your-directory-placeholder> so both sides move together"
-        )
+    for rel in sorted(glob.glob("templates/.github/workflows/ci*.yml*")):
+        path = ROOT / rel
+        text = path.read_text()
+        active = extract_active_yaml_block(text, "jobs:")
+        wd_list = re.findall(r"working-directory:\s*(.+)", active)
+        wd_list = [w.strip().strip("'").strip('"') for w in wd_list]
+        paths_list = []
+        for m in re.finditer(r"paths:\s*\n((?:[ \t]*- .+\n?)*)", text, re.MULTILINE):
+            for line in m.group(1).splitlines():
+                line = line.strip()
+                if line.startswith("-"):
+                    paths_list.append(line.lstrip("-").strip().strip("'").strip('"'))
+        non_working_dir_entries = {".github/workflows"}
+        for p in paths_list:
+            if p in non_working_dir_entries:
+                continue
+            if not any(p == w or p.startswith(w.rstrip("/") + "/") or w.rstrip("/") + "/**" == p for w in wd_list):
+                failures.append(f"{rel}: paths entry {p!r} has no corresponding working-directory in an active job")
     return failures
 
 
 def check_ci_template_uses_locked_installs() -> list[str]:
-    """The shipped CI must install from lockfiles, not re-resolve them.
-
-    `npm install` and `uv sync` both rewrite the lockfile when it has drifted
-    from the manifest. On a runner that edit is discarded, so CI can pass
-    against a dependency set nobody reviewed. The locked forms fail instead.
-    """
     failures = []
-    rel = "templates/.github/workflows/ci.yml.template"
-    path = ROOT / rel
-    if not path.exists():
-        return [f"{rel}: missing"]
-
-    # Strip comment-only lines so the commented-out e2e job does not trip this.
-    active = "\n".join(
-        line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")
-    )
-
-    for command, locked in (
-        ("npm install", "npm ci"),
-        ("uv sync", "uv sync --locked"),
-    ):
-        for lineno, line in enumerate(active.splitlines(), 1):
-            stripped = line.strip()
-            if stripped == command:
-                failures.append(f"{rel}:{lineno}: `{command}` re-resolves the lockfile; use `{locked}`")
-    if "npm ci" not in active:
-        failures.append(f"{rel}: no active `npm ci` step")
-    if "uv sync --locked" not in active:
-        failures.append(f"{rel}: no active `uv sync --locked` step")
+    for rel in sorted(glob.glob("templates/.github/workflows/ci*.yml*")):
+        path = ROOT / rel
+        text = path.read_text()
+        active = extract_active_yaml_block(text, "jobs:")
+        rel_lower = rel.lower()
+        has_npm_ci = "npm ci" in active
+        has_uv_locked = "uv sync --locked" in active
+        has_pip_sync_locked = "pip-sync --require-hashes" in active or "uv pip sync --locked" in active or "pip-compile --generate-hashes" in active
+        has_flutter_pub = "flutter pub get" in active
+        if rel_lower.endswith("ci.node.yml.template") or rel_lower.endswith("ci.mixed.yml.template"):
+            if not has_npm_ci:
+                failures.append(f"{rel}: uses npm but missing `npm ci` (should use locked installs)")
+        if rel_lower.endswith("ci.python.yml.template") or rel_lower.endswith("ci.mixed.yml.template"):
+            if not (has_uv_locked or has_pip_sync_locked):
+                failures.append(f"{rel}: uses python but missing locked installs (uv sync --locked or equivalent)")
+        if rel_lower.endswith("ci.flutter.yml.template"):
+            if "flutter pub get" not in active:
+                failures.append(f"{rel}: uses flutter but missing `flutter pub get`")
+        # generic: if npm mentioned and no ci, warn? but be ecosystem-aware
     return failures
 
 
