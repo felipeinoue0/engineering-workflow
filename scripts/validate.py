@@ -1,0 +1,1269 @@
+#!/usr/bin/env python3
+"""Validate this template library's own invariants.
+
+The library tells agents to keep certain things true — reference files carry no
+placeholders, templates keep theirs, every agent has a prompt file, the
+secret-file guard denies real secrets. Each of those is documented in AGENTS.md
+as a rule but was previously only checked by a human reading a diff.
+
+Run it with `make check`. Standard library only, so it works in CI with no
+install step.
+
+Every check returns a list of human-readable failure strings; the exit code is
+non-zero if any check produced one.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import re
+import sys
+import os
+import glob
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def extract_active_yaml_block(text: str, marker: str) -> str:
+    """Extract uncommented YAML under a top-level marker (e.g. 'jobs:')."""
+    lines = []
+    in_block = False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith('#'):
+            continue  # skip comments and blank
+        if not in_block and stripped.startswith(marker):
+            in_block = True
+            continue
+        if in_block:
+            indent = len(line) - len(line.lstrip(' '))
+            if indent == 0 and ':' in stripped and not stripped.startswith('-'):
+                # next top-level key started
+                break
+            lines.append(line)
+    return "\n".join(lines)
+
+# --------------------------------------------------------------------------
+# Facts about this repository's layout. Two tiers on purpose:
+#
+#   REFERENCE files are this repo's working examples. A project-specific
+#   placeholder in one of them is a bug, because a copying agent reads it as
+#   the value to use — it would resolve `<backend-directory>` to a directory
+#   that does not exist here.
+#
+#   TEMPLATE files are the copyable versions. A project-specific value
+#   hardcoded into one of them is a bug, because every project that copies it
+#   inherits the wrong value.
+# --------------------------------------------------------------------------
+
+# Project-specific placeholders: the values a copying project MUST substitute.
+# Kept as an explicit list rather than a general `<...>` match, because a
+# general match also catches the CLI positional placeholders in the workflow
+# docs (`gh pr merge <number>`), which are universal command syntax rather than
+# values specific to a project. Adding a placeholder to the templates means
+# adding it here.
+PROJECT_PLACEHOLDERS = {
+    "<backend-directory>",
+    "<backend-dir>",
+    "<frontend-directory>",
+    "<frontend-dir>",
+    "<env-file-path>",
+    "<run-migrations>",
+    "<run-dev-command>",
+    "<database>",
+    "<port>",
+    "<package-manager>",
+    "<entry-point>",
+    "<install-command>",
+    "<project-name>",
+    "<your-github-username>",
+    "<reviewer>",
+    "<path-pattern>",
+    "<build-command>",
+    "<lint-command>",
+    "<test-command>",
+    "<backend-test-command>",
+    "<backend-lint-command>",
+    "<frontend-test-command>",
+    "<frontend-lint-command>",
+    "<frontend-build-command>",
+}
+
+# Files that must be free of the placeholders above: the agent-facing config
+# and prompts. `.opencode/instructions/**` is deliberately NOT listed — those
+# files are cross-project convention docs that are legitimately parameterized
+# (they describe `<backend-test-command>` for a project that has a backend), and
+# their reference/template pair is held in sync by the heading-parity check
+# below instead. The globs are explicit rather than `.opencode/**` so the check
+# cannot descend into node_modules.
+REFERENCE_GLOBS = ["AGENTS.md", "opencode.json", ".opencode/agents/*.md"]
+
+# Placeholders that MUST survive in a given template. Listed per file rather
+# than as a blanket "some placeholder must exist", because a few templates are
+# legitimately generic (gitignore, plan/reviewer/visual agents). Making the
+# expectation explicit means hardcoding a project path is caught, while a
+# deliberately generic file is a conscious choice rather than an oversight.
+EXPECTED_TEMPLATE_PLACEHOLDERS = {
+    "templates/AGENTS.md.template": [
+        "<backend-directory>",
+        "<frontend-directory>",
+        "<env-file-path>",
+        "<run-migrations>",
+    ],
+    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<backend-dir>", "<frontend-dir>"],
+    "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
+    "templates/.github/workflows/ci.yml.template": [
+        "<backend-directory>",
+        "<frontend-directory>",
+        "<entry-point>",
+    ],
+    "templates/.github/pull_request_template.md.template": ["<test-command>", "<lint-command>"],
+    "templates/.github/CODEOWNERS.template": ["<your-github-username>"],
+    "templates/.github/ISSUE_TEMPLATE/bug_report.md.template": ["<your-github-username>"],
+    "templates/.github/ISSUE_TEMPLATE/feature_request.md.template": ["<your-github-username>"],
+    "templates/dependabot.yml.template": ["<backend-directory>", "<frontend-directory>"],
+    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>"],
+    "templates/docker-compose.yml.template": ["<project-name>", "<host-port>", "<container-port>", "<version>", "<db-user>", "<db-password>", "<db-name>", "<db-host-port>", "<redis-host-port>"],
+    "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
+    "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
+    "templates/.opencode/agents/frontend.md.template": ["<frontend-directory>"],
+    "templates/.opencode/instructions/testing.md.template": ["<backend-test-command>", "<frontend-test-command>"],
+    "templates/.opencode/instructions/workflow.md.template": ["<your-github-username>", "<issue-number>"],
+    "templates/.github/workflows/ci.node.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.flutter.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.mixed.yml.template": ["<backend-directory>", "<frontend-directory>"],
+}
+
+# Templates that are intentionally project-agnostic. Listing them keeps the
+# check honest: a new template with no project-specific placeholders has to be
+# declared here. `build` is here despite carrying `<number>` — that is a gh CLI
+# positional, not a value specific to a project.
+GENERIC_TEMPLATES = {
+    "templates/.gitignore.template",
+    "templates/.opencode/.gitignore",
+    "templates/.opencode/agents/build.md.template",
+    "templates/.opencode/agents/plan.md.template",
+    "templates/.opencode/agents/reviewer.md.template",
+    "templates/.opencode/agents/visual.md.template",
+}
+
+# A placeholder in a reference file: <lowercase-hyphenated>. Deliberately does
+# not match <VAR>, which the docs use for a shell variable name.
+PLACEHOLDER_RE = re.compile(r"<[a-z][a-z0-9-]*>")
+
+# Markdown headings, for the parity check. Level 3 and below so a mismatch is a
+# real structural difference rather than a retitled heading.
+HEADING_RE = re.compile(r"^#{1,3} .+$")
+
+# A line that opens or closes a fenced code block.
+FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+
+
+def structural_lines(path: Path) -> list[str]:
+    """Lines outside fenced code blocks.
+
+    A fenced block's contents are literal, not document structure. `testing.md`
+    ships shell comments inside a fence --
+
+        ```bash
+        # Backend (when applicable)
+        <backend-lint-command>
+        ```
+
+    -- and `HEADING_RE` happily matched `# Backend (when applicable)` as an H1.
+    The parity check only passed because the reference and the template happened
+    to contain the same comments; add one comment to a single file and it reports
+    a phantom missing section.
+
+    Only fences are stripped. A bare `# ...` line *outside* a fence is a heading
+    by CommonMark, so filtering those out would discard the very headings these
+    checks compare. That mistake was made here once: stripping `#` lines made
+    both the parity and content checks find zero sections and pass vacuously.
+    `_require_sections` now fails loudly instead.
+    """
+    out: list[str] = []
+    in_fence = False
+    for line in path.read_text().splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        out.append(line)
+    return out
+
+
+def headings_in(path: Path) -> list[str]:
+    """Headings of a document, ignoring fenced code blocks."""
+    return [h for h in (line.strip() for line in structural_lines(path)) if HEADING_RE.match(h)]
+
+
+def _require_sections(path: Path, found: int) -> list[str]:
+    """A document that yields no sections means the parsing broke, not that it is fine.
+
+    Without this, any regression in sectioning makes the comparison vacuously
+    true: zero sections on both sides always match. A check that cannot fail is
+    worse than no check, because it is reported as passing.
+    """
+    if found:
+        return []
+    return [
+        f"{path.relative_to(ROOT)}: found 0 sections -- section parsing is broken, "
+        f"so this check would pass on anything. Fix the parser, do not relax the check."
+    ]
+
+# Agent config -> the directory holding that agent's prompt file.
+AGENT_CONFIGS = {
+    "opencode.json": ".opencode/agents",
+    "templates/opencode.json.template": "templates/.opencode/agents",
+}
+
+# Instruction doc -> its template counterpart, checked for heading parity.
+# A reference file that documents a rule its template omits means every project
+# that copies the template gets *less* enforcement than this repo applies to
+# itself, which inverts the reference/template relationship.
+INSTRUCTION_PAIRS = {
+    ".opencode/instructions/workflow.md": "templates/.opencode/instructions/workflow.md.template",
+    ".opencode/instructions/testing.md": "templates/.opencode/instructions/testing.md.template",
+}
+
+# --------------------------------------------------------------------------
+# The secret-file guard, resolved the way OpenCode resolves it.
+# --------------------------------------------------------------------------
+
+# Commands that must never be allowed to read a real secrets file.
+LEAK_COMMANDS = [
+    "cat .env",
+    "cat .env.production",
+    "cat backend/.env",
+    "cat backend/.env.local",
+    "cat < .env",
+    "less .env",
+    "head -5 .env",
+    "tail -f .env.local",
+    "source .env",
+    "grep -rn KEY .env",
+    "grep -rn KEY backend/.env",
+    "grep -rn KEY backend/.envrc",
+    "grep -rn KEY .env.local",
+    "cat .envrc",
+    "cat backend/.envrc",
+    "printenv",
+    "printenv SECRET",
+    "env",
+    "env | grep KEY",
+    "docker compose config",
+    "docker-compose config",
+    "docker --debug compose config",
+    "docker inspect backend",
+    "docker compose exec app env",
+    "docker compose run app env",
+    # The multi-file bypass: a bash pattern matches the whole command string, so
+    # an `.env.example` allow anywhere in a command allowed the `.env` too —
+    # and `.gitignore` has `!.env.example`, so `cp .env .env.example` would have
+    # committed real secrets to a tracked file.
+    "cat .env .env.example",
+    "diff .env.example .env",
+    "cp .env .env.example",
+    "grep -rn KEY .env .env.example",
+    "tar czf out.tgz .env .env.example",
+    "cat .env | tee .env.example",
+]
+
+# Real secrets files: reading or writing these must be denied outright.
+SECRET_PATHS = [
+    ".env",
+    "backend/.env",
+    "backend/.env.local",
+    "backend/.env.production",
+    ".envrc",
+    "backend/.envrc",
+]
+
+# Placeholder files: reading them is safe and must stay possible. Note there is
+# deliberately no `bash` counterpart — see AGENTS.md, "Enforcement and its
+# limits", on why one command naming two paths makes that unsafe.
+SAFE_READS = [".env.example", "backend/.env.example"]
+
+
+def load_config(rel: str):
+    """Parse a config, returning None if it is unparseable.
+
+    The JSON check reports the parse error. Returning None here keeps the
+    checks that depend on the parse from raising a traceback on top of it —
+    a check that dies stops the remaining checks from running, hiding whatever
+    else is broken in the same commit.
+    """
+    try:
+        return json.loads((ROOT / rel).read_text())
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def resolve(rules: dict, value: str):
+    """Return the action for `value`. Last matching pattern wins."""
+    verdict = None
+    for pattern, action in rules.items():
+        if fnmatch.fnmatch(value, pattern):
+            verdict = action
+    return verdict
+
+
+def merged(global_rules: dict, agent_rules: dict) -> dict:
+    """Agent rules take precedence over global ones."""
+    return {**global_rules, **agent_rules}
+
+
+# --------------------------------------------------------------------------
+# Checks
+# --------------------------------------------------------------------------
+
+
+def check_json_parses() -> list[str]:
+    """Both shipped configs must be strict JSON: no comments, no trailing commas."""
+    failures = []
+    for rel in AGENT_CONFIGS:
+        try:
+            json.loads((ROOT / rel).read_text())
+        except json.JSONDecodeError as exc:
+            failures.append(f"{rel}: not valid JSON — {exc}")
+    return failures
+
+
+def check_reference_files_are_clean() -> list[str]:
+    """Reference files are working examples: no project-specific placeholders.
+
+    A `<backend-directory>` left in root `AGENTS.md` is not cosmetic — a
+    copying agent reads it as a value and resolves it to a directory that does
+    not exist in this repo.
+    """
+    failures = []
+    for pattern in REFERENCE_GLOBS:
+        for path in sorted(ROOT.glob(pattern)):
+            for lineno, line in enumerate(path.read_text().splitlines(), 1):
+                for found in PLACEHOLDER_RE.findall(line):
+                    if found in PROJECT_PLACEHOLDERS:
+                        rel = path.relative_to(ROOT)
+                        failures.append(
+                            f"{rel}:{lineno}: project placeholder {found} in a reference file — "
+                            f"use this repo's actual value"
+                        )
+    return failures
+
+
+def check_instruction_templates_have_parity() -> list[str]:
+    """A reference instruction file's template must document the same sections.
+
+    Not cosmetic: `workflow.md` here mandates a linking-conventions table, and a
+    template that omits it ships *less* enforcement to every project that
+    copies it. Comparing headings catches that class of drift mechanically.
+    """
+    failures = []
+    for reference_rel, template_rel in INSTRUCTION_PAIRS.items():
+        reference = ROOT / reference_rel
+        template = ROOT / template_rel
+        if not reference.exists():
+            failures.append(f"{reference_rel}: missing")
+            continue
+        if not template.exists():
+            failures.append(f"{template_rel}: missing counterpart for {reference_rel}")
+            continue
+
+        ref_headings = headings_in(reference)
+        tpl_headings = headings_in(template)
+        failures.extend(_require_sections(reference, len(ref_headings)))
+        failures.extend(_require_sections(template, len(tpl_headings)))
+        if not ref_headings or not tpl_headings:
+            continue
+        tpl_set = set(tpl_headings)
+
+        for heading in ref_headings:
+            if heading not in tpl_set:
+                failures.append(f"{template_rel}: missing section {heading!r} present in {reference_rel}")
+        ref_set = set(ref_headings)
+        for heading in tpl_headings:
+            if heading not in ref_set:
+                failures.append(f"{template_rel}: has section {heading!r} that {reference_rel} does not")
+    return failures
+
+
+def _substantive_lines_by_section(path: Path) -> dict[str, int]:
+    """Count non-blank, non-comment lines under each heading.
+
+    Blank lines and comment lines are excluded so that reformatting or adding
+    explanation cannot disguise a section that was gutted. Comments are excluded
+    because a section's *prose* is what ships to a copied project; a template
+    padded with comments would pass a raw line count while doing nothing.
+    """
+    counts: dict[str, int] = {}
+    current: str | None = None
+    for line in structural_lines(path):
+        if HEADING_RE.match(line.strip()):
+            current = line.strip()
+            counts.setdefault(current, 0)
+            continue
+        if current is None:
+            continue
+        if not line.strip():
+            continue
+        counts[current] += 1
+    return counts
+
+
+# A section may be shorter in the template if the template is more concise, but a
+# large drop means content was dropped rather than reworded. 90% leaves headroom
+# for legitimate tightening while catching a stub (see #29 for measurements).
+CONTENT_PARITY_FLOOR = 0.90
+
+# Agents whose output drives a change, and so are the ones that need a plan
+# before they start. `build` edits files; `visual` never edits but its verdict
+# is what a human acts on, so an unplanned pass produces findings nobody can
+# use. `plan` and `reviewer` are excluded: one produces the plan, the other
+# reviews what already exists.
+PLAN_FIRST_AGENTS = ("build", "visual")
+
+# A model id as written in a config or in prose: provider-qualified, and
+# specific enough that a prose mention can be checked against the config.
+#
+# The lookbehind matters: without it this also matches `opencode/progress.md`
+# inside a path like `.opencode/progress.md`, which is a filename, not a model.
+MODEL_ID_RE = re.compile(r"(?<![./A-Za-z0-9_-])opencode/[A-Za-z0-9._-]+")
+
+
+def check_instruction_templates_keep_content() -> list[str]:
+    """A shared heading must ship comparable content, not just the heading.
+
+    `check_instruction_templates_have_parity` compares headings only, so it
+    cannot tell a fully documented section from a one-line stub sharing the same
+    heading. That gap is not hypothetical: in #28 a substantive workflow rule was
+    added to the reference and the parity check passed identically whether or
+    not it had been ported to the template.
+
+    Deliberately NOT applied to `AGENTS.md` / `templates/AGENTS.md.template`.
+    Those two describe *different repositories* — root documents this template
+    library's layout and validator, the template documents a consuming project's
+    layout and test commands. Measured section sizes at the time of writing:
+
+        ## Project Structure        36 -> 4    (11%)
+        ## Development Commands       1 -> 0    (0%)
+        ### Run All Checks           15 -> 7    (47%)
+
+    A blanket ratio check would fire on exactly the sections that *should*
+    differ, which trains people to ignore the check. The instruction files are
+    the genuine reference/template pair: the same workflow, differing only in
+    placeholder substitutions.
+    """
+    failures = []
+    for reference_rel, template_rel in INSTRUCTION_PAIRS.items():
+        reference = ROOT / reference_rel
+        template = ROOT / template_rel
+        if not reference.exists() or not template.exists():
+            continue  # existence is the parity check's job
+
+        ref_counts = _substantive_lines_by_section(reference)
+        tpl_counts = _substantive_lines_by_section(template)
+        failures.extend(_require_sections(reference, len(ref_counts)))
+        failures.extend(_require_sections(template, len(tpl_counts)))
+        if not ref_counts or not tpl_counts:
+            continue
+
+        for heading, ref_lines in ref_counts.items():
+            if ref_lines == 0:
+                continue
+            tpl_lines = tpl_counts.get(heading)
+            if tpl_lines is None:
+                continue  # missing heading is the parity check's job
+            if tpl_lines < ref_lines * CONTENT_PARITY_FLOOR:
+                failures.append(
+                    f"{template_rel}: section {heading!r} has {tpl_lines} substantive "
+                    f"lines vs {ref_lines} in {reference_rel} "
+                    f"({tpl_lines / ref_lines:.0%}, floor {CONTENT_PARITY_FLOOR:.0%}) — "
+                    f"ships a stub where the reference documents the rule"
+                )
+    return failures
+
+
+def _norm_label(label: str) -> str:
+    """Normalise a check label for comparison: case, backticks, punctuation.
+
+    `AGENTS.md` writes ``.opencode/.gitignore`` is not self-ignored` while the
+    validator's CHECKS list holds the raw name; both must compare equal.
+    """
+    lowered = label.lower().replace("`", "")
+    return re.sub(r"[^a-z0-9]+", " ", lowered).strip()
+
+
+def check_agents_md_documents_every_check() -> list[str]:
+    """The table explaining the validator must list every check the validator runs.
+
+    `AGENTS.md` promises a table of what `make check` asserts. It was written in
+    #23 with 8 rows; #25 added three checks and left the table at 8. For three
+    commits the file that exists to explain the validator did not describe the
+    validator, and nothing noticed.
+
+    A one-time edit fixes today's staleness and leaves tomorrow's just as
+    likely. The defect is that the documentation could drift unchecked, so the
+    fix is the check.
+    """
+    agents_md = ROOT / "AGENTS.md"
+    if not agents_md.exists():
+        return ["AGENTS.md: missing"]
+
+    rows: list[str] = []
+    in_table = False
+    for line in agents_md.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("| Check |"):
+            in_table = True
+            continue
+        if not in_table:
+            continue
+        if not stripped.startswith("|"):
+            break  # left the table
+        if set(stripped) <= set("|-: "):
+            continue  # separator row
+        cell = stripped.split("|")[1].strip()
+        if cell:
+            rows.append(cell)
+
+    if not rows:
+        return ["AGENTS.md: no `| Check |` table found — the documented check list is unreadable"]
+
+    documented = {_norm_label(r) for r in rows}
+    implemented = {_norm_label(name) for name, _ in CHECKS}
+
+    failures = []
+    for missing in sorted(implemented - documented):
+        failures.append(
+            f"AGENTS.md: check table does not document {missing!r} — "
+            f"`make check` runs it, but the table that explains it omits it"
+        )
+    for extra in sorted(documented - implemented):
+        failures.append(
+            f"AGENTS.md: check table documents {extra!r}, which the validator does not run — "
+            f"a check was renamed or removed without updating the table"
+        )
+    return failures
+
+
+def check_instruction_templates_share_placeholders() -> list[str]:
+    """Reference and template must name each placeholder identically.
+
+    `workflow.md` is both the working example for this repo and the source of
+    `workflow.md.template`, so the two should differ only in project-specific
+    values -- not in what they call a placeholder. They diverged three ways
+    (#31): `<assignee>` against `<your-github-username>` for one concept,
+    `<milestone>` against `<milestone-name>` for another, and bare `<number>`
+    used for both `gh issue edit` and `gh pr merge`.
+
+    Comparing the *set* of tokens rather than their counts is deliberate: the
+    template may legitimately use a token one more time, for a template-only
+    hint. Two different tokens for the same job is the defect, not an extra
+    mention of a correctly-named one.
+
+    Scoped to the instruction-file pair. `AGENTS.md` and its template
+    legitimately differ here -- one holds real values (`fiwon123`), the other
+    holds placeholders (`<your-github-username>`) -- which is the same
+    asymmetry that makes section-size parity inapplicable to that pair (#29).
+    Requiring them to match would force a project placeholder into a reference
+    file, which `reference files have no project placeholders` forbids.
+    """
+    failures = []
+    for reference_rel, template_rel in INSTRUCTION_PAIRS.items():
+        reference = ROOT / reference_rel
+        template = ROOT / template_rel
+        if not reference.exists() or not template.exists():
+            continue  # existence is the parity check's job
+
+        ref_tokens = set(PLACEHOLDER_RE.findall(reference.read_text()))
+        tpl_tokens = set(PLACEHOLDER_RE.findall(template.read_text()))
+
+        for only_ref in sorted(ref_tokens - tpl_tokens):
+            failures.append(
+                f"{reference_rel} uses placeholder {only_ref}, which {template_rel} does not -- "
+                f"a copied project would never see the name the reference uses"
+            )
+        for only_tpl in sorted(tpl_tokens - ref_tokens):
+            failures.append(
+                f"{template_rel} uses placeholder {only_tpl}, which {reference_rel} does not -- "
+                f"the reference is meant to be a working example of what the template ships"
+            )
+    return failures
+
+
+# A backticked ALL-CAPS identifier reads as a configuration constant an agent is
+# told to go and find -- "set `ASSIGNEE` in your project's AGENTS.md".
+CONFIG_POINTER_RE = re.compile(r"`([A-Z][A-Z0-9_]{2,})`")
+
+# Where such a constant is expected to be defined.
+CONFIG_DEFINITION_SITES = ["AGENTS.md", "templates/AGENTS.md.template"]
+
+
+def check_instruction_config_pointers_resolve() -> list[str]:
+    """A constant the instructions tell an agent to look up must actually be defined.
+
+    `workflow.md` said "see `ASSIGNEE` in your project's AGENTS.md". Neither
+    AGENTS.md defined it, so the instruction pointed at nothing and an agent
+    following it had to guess (#31).
+
+    Any ALL-CAPS backticked token in the instruction files is treated as such a
+    pointer, so a future constant gets the same guard without editing this check.
+    The token must appear in both AGENTS.md files: the root one, which carries
+    real values, and the template, which carries placeholders. Requiring both is
+    the point -- a pointer that resolves here and not in a copied project still
+    ships broken.
+    """
+    pointers = set()
+    for reference_rel, template_rel in INSTRUCTION_PAIRS.items():
+        for rel in (reference_rel, template_rel):
+            path = ROOT / rel
+            if not path.exists():
+                continue
+            pointers.update(CONFIG_POINTER_RE.findall(path.read_text()))
+
+    failures = []
+    for pointer in sorted(pointers):
+        for site in CONFIG_DEFINITION_SITES:
+            path = ROOT / site
+            if not path.exists():
+                failures.append(f"{site}: missing, so `{pointer}` cannot be resolved")
+                continue
+            if pointer not in path.read_text():
+                failures.append(
+                    f"{site}: does not define `{pointer}`, which the instruction files tell "
+                    f"agents to read from it -- the instruction points at nothing"
+                )
+    return failures
+
+
+def check_templates_keep_placeholders() -> list[str]:
+    """Templates are copyable: they must keep their project-specific markers."""
+    failures = []
+    for rel, expected in EXPECTED_TEMPLATE_PLACEHOLDERS.items():
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        text = path.read_text()
+        for placeholder in expected:
+            if placeholder not in text:
+                failures.append(f"{rel}: expected placeholder {placeholder} is missing")
+
+    declared = set(EXPECTED_TEMPLATE_PLACEHOLDERS) | GENERIC_TEMPLATES
+    for path in sorted(ROOT.glob("templates/**/*.template")):
+        rel = str(path.relative_to(ROOT))
+        if rel not in declared:
+            failures.append(
+                f"{rel}: not declared. Add it to EXPECTED_TEMPLATE_PLACEHOLDERS if it is "
+                f"parameterized, or to GENERIC_TEMPLATES if it is intentionally project-agnostic."
+            )
+    return failures
+
+
+def check_agents_have_prompt_files() -> list[str]:
+    """Every agent in a config has a matching prompt file, and no inline prompt.
+
+    Agent instructions live in exactly one place — the markdown file. A `prompt`
+    key in the JSON means two sources that drift apart with nothing saying which wins.
+    """
+    failures = []
+    for config_rel, agents_dir in AGENT_CONFIGS.items():
+        config = load_config(config_rel)
+        if config is None:
+            return None  # skipped: the JSON check already reported this
+        suffix = ".md.template" if config_rel.endswith(".template") else ".md"
+        for name, agent in config.get("agent", {}).items():
+            if "prompt" in agent:
+                failures.append(f"{config_rel}: agent '{name}' has an inline prompt; keep it in the markdown file")
+            prompt_file = ROOT / agents_dir / f"{name}{suffix}"
+            if not prompt_file.exists():
+                failures.append(f"{config_rel}: agent '{name}' has no prompt file at {prompt_file.relative_to(ROOT)}")
+    return failures
+
+
+def check_secret_guard() -> list[str]:
+    """The secret-file guard must deny real secrets for every agent, both configs.
+
+    This is a backstop, not a sandbox — AGENTS.md documents the gaps it cannot
+    cover. What it must never do is *allow* something, which is what this asserts.
+    """
+    failures = []
+    for config_rel in AGENT_CONFIGS:
+        config = load_config(config_rel)
+        if config is None:
+            return None  # skipped: the JSON check already reported this
+        top = config.get("permission", {})
+
+        for namespace in ("read", "edit"):
+            rules = top.get(namespace, {})
+            if not rules:
+                failures.append(f"{config_rel}: no top-level `{namespace}` guard")
+                continue
+            for target in SECRET_PATHS:
+                if resolve(rules, target) != "deny":
+                    failures.append(f"{config_rel}: permission.{namespace} does not deny {target}")
+            for target in SAFE_READS:
+                if resolve(rules, target) != "allow":
+                    verdict = resolve(rules, target)
+                    failures.append(f"{config_rel}: permission.{namespace} resolves {verdict!r} for {target}, want 'allow'")
+
+        bash_top = top.get("bash", {})
+        agents = config.get("agent", {})
+        if not agents:
+            failures.append(f"{config_rel}: no agents defined")
+        for name, agent in agents.items():
+            agent_rules = agent.get("permission", {}).get("bash", {})
+            rules = merged(bash_top, agent_rules)
+
+            for command in LEAK_COMMANDS:
+                if resolve(rules, command) == "allow":
+                    failures.append(f"{config_rel}: agent '{name}' ALLOWS leak command {command!r}")
+
+            # Ordering invariant. Last-match-wins means a broad allow that can
+            # match a leak command must be followed by a deny that also matches
+            # it. Checking behaviourally avoids demanding an impossible ordering,
+            # since the env denies live in the top-level block and evaluate early.
+            keys = list(rules)
+            for allow_pat, allow_val in agent_rules.items():
+                if allow_val != "allow":
+                    continue
+                for command in LEAK_COMMANDS:
+                    if not fnmatch.fnmatch(command, allow_pat):
+                        continue  # cannot reach a secrets file; nothing to defend
+                    later_deny = any(
+                        pat != allow_pat
+                        and val == "deny"
+                        and keys.index(pat) > keys.index(allow_pat)
+                        and fnmatch.fnmatch(command, pat)
+                        for pat, val in rules.items()
+                    )
+                    if not later_deny:
+                        failures.append(
+                            f"{config_rel}: agent '{name}': broad allow {allow_pat!r} is the last match "
+                            f"for {command!r} — nothing denies it afterwards"
+                        )
+    return failures
+
+
+def check_opencode_gitignore_not_self_ignored() -> list[str]:
+    """`.opencode/.gitignore` must not list `.gitignore` — that silently un-ships it.
+
+    Git has no way to re-include a file from an ignored directory, so ignoring
+    `.gitignore` there means the rule is dropped the moment someone clones.
+    Regression guard for the bug that shipped in the first release.
+    """
+    failures = []
+    for rel in [".opencode/.gitignore", "templates/.opencode/.gitignore"]:
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            stripped = line.strip()
+            if stripped in (".gitignore", "/.gitignore"):
+                failures.append(f"{rel}:{lineno}: lists {stripped!r}, which un-ships this file")
+    return failures
+
+
+def check_dependabot_targets_dev() -> list[str]:
+    """Dependabot's default target branch is the repo's *default* branch, not `dev`.
+
+    This repo uses a two-tier model where `main` is release-only. Without
+    `target-branch: "dev"`, Dependabot opens release PRs straight onto `main`,
+    bypassing the integration branch entirely.
+
+    Only the shipped template carries a Dependabot config — this repo does not
+    run Dependabot against itself. The file is required, not optional: a check
+    that silently skips a missing file reports "ok" when the thing it protects
+    is gone.
+    """
+    failures = []
+    rel = "templates/dependabot.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+    # Split on the ecosystem key and inspect the github-actions block: it needs
+    # its own target-branch because each ecosystem entry is configured separately.
+    blocks = re.split(r"\n\s*- package-ecosystem:", text)
+    checked = False
+    for block in blocks:
+        if '"github-actions"' not in block:
+            continue
+        checked = True
+        if 'target-branch: "dev"' not in block:
+            failures.append(f'{rel}: github-actions ecosystem is missing target-branch: "dev"')
+    if not checked:
+        failures.append(f"{rel}: no github-actions ecosystem block found")
+    return failures
+
+
+def check_ci_template_paths_match_working_directory() -> list[str]:
+    failures = []
+    for rel in sorted(glob.glob("templates/.github/workflows/ci*.yml*")):
+        path = ROOT / rel
+        text = path.read_text()
+        active = extract_active_yaml_block(text, "jobs:")
+        wd_list = re.findall(r"working-directory:\s*(.+)", active)
+        wd_list = [w.strip().strip("'").strip('"') for w in wd_list]
+        paths_list = []
+        for m in re.finditer(r"paths:\s*\n((?:[ \t]*- .+\n?)*)", text, re.MULTILINE):
+            for line in m.group(1).splitlines():
+                line = line.strip()
+                if line.startswith("-"):
+                    paths_list.append(line.lstrip("-").strip().strip("'").strip('"'))
+        non_working_dir_entries = {".github/workflows"}
+        for p in paths_list:
+            if p in non_working_dir_entries:
+                continue
+            if not any(p == w or p.startswith(w.rstrip("/") + "/") or w.rstrip("/") + "/**" == p for w in wd_list):
+                failures.append(f"{rel}: paths entry {p!r} has no corresponding working-directory in an active job")
+    return failures
+
+
+def check_ci_template_uses_locked_installs() -> list[str]:
+    failures = []
+    for rel in sorted(glob.glob("templates/.github/workflows/ci*.yml*")):
+        path = ROOT / rel
+        text = path.read_text()
+        active = extract_active_yaml_block(text, "jobs:")
+        rel_lower = rel.lower()
+        has_npm_ci = "npm ci" in active
+        has_uv_locked = "uv sync --locked" in active
+        has_pip_sync_locked = "pip-sync --require-hashes" in active or "uv pip sync --locked" in active or "pip-compile --generate-hashes" in active
+        has_flutter_pub = "flutter pub get" in active
+        if rel_lower.endswith("ci.node.yml.template") or rel_lower.endswith("ci.mixed.yml.template"):
+            if not has_npm_ci:
+                failures.append(f"{rel}: uses npm but missing `npm ci` (should use locked installs)")
+        if rel_lower.endswith("ci.python.yml.template") or rel_lower.endswith("ci.mixed.yml.template"):
+            if not (has_uv_locked or has_pip_sync_locked):
+                failures.append(f"{rel}: uses python but missing locked installs (uv sync --locked or equivalent)")
+        if rel_lower.endswith("ci.flutter.yml.template"):
+            if "flutter pub get" not in active:
+                failures.append(f"{rel}: uses flutter but missing `flutter pub get`")
+        # generic: if npm mentioned and no ci, warn? but be ecosystem-aware
+    return failures
+
+
+def check_ci_template_optional_blocks_are_valid() -> list[str]:
+    """The CI template's commented-out blocks must stay valid when uncommented.
+
+    `services:` and the Playwright job ship commented out, because enabling
+    them unconditionally would break projects that do not need them. The cost is
+    that nobody executes those lines — so they rot. A service block that lost a
+    key, or an e2e job with a step indentation slip, stays invisible until the
+    one person who needs it uncomments it and hits a parse error at 3am.
+
+    So uncomment them here and parse. This needs no YAML library: the check
+    extracts the block and asserts its structure textually, which is enough to
+    catch the rot (a dropped `options:` health check, a mangled key).
+    """
+    failures = []
+    rel = "templates/.github/workflows/ci.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+
+    def block_after(marker: str) -> list[str]:
+        """Collect the comment lines that follow an indented `# marker:`."""
+        lines = text.splitlines()
+        out: list[str] = []
+        collecting = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped == marker:
+                collecting = True
+                continue
+            if collecting:
+                if not stripped:
+                    out.append("")
+                    continue
+                if stripped.startswith("#"):
+                    out.append(stripped.lstrip("#").lstrip())
+                    continue
+                break
+        return out
+
+    services = block_after("# services:")
+    if not services:
+        failures.append(f"{rel}: no commented `# services:` block found")
+    else:
+        body = "\n".join(services)
+        for key in ("postgres:", "redis:", "image:", "ports:", "options:"):
+            if key not in body:
+                failures.append(f"{rel}: commented services block is missing {key!r}")
+        # A service without a health check races the test suite. That is the
+        # single most common cause of "passes locally, flakes in CI".
+        if body.count("--health-cmd") < 2:
+            failures.append(
+                f"{rel}: commented services block has fewer than 2 --health-cmd entries — "
+                f"a service without one races the suite that uses it"
+            )
+        # A `ports:` key with no mapping under it is not a service. Compare the
+        # key count to the port count so an emptied block is caught.
+        if body.count("ports:") != len(re.findall(r"-\s*\d+:\d+", body)):
+            failures.append(
+                f"{rel}: commented services block has a `ports:` entry with no port mapping — "
+                f"the service would never be reachable from the test job"
+            )
+
+    e2e = block_after("# frontend-e2e:")
+    if not e2e:
+        failures.append(f"{rel}: no commented `# frontend-e2e:` job found")
+        return failures
+
+    body = "\n".join(e2e)
+    for needle in ("uses: actions/checkout@", "run: npm ci", "working-directory: <frontend-directory>"):
+        if needle not in body:
+            failures.append(f"{rel}: commented e2e job is missing {needle!r}")
+
+    # Match against the `run:` lines specifically. An earlier version of this
+    # check searched the whole block and matched the word `--with-deps` in its
+    # own explanatory comment, so dropping the flag from the actual command
+    # passed. A check that cannot fail is worse than none.
+    run_lines = [line.strip() for line in e2e if line.strip().startswith("run:")]
+    runs = "\n".join(run_lines)
+
+    install = next((line for line in run_lines if "playwright install" in line), None)
+    if install is None:
+        failures.append(f"{rel}: commented e2e job never installs a browser")
+    elif "--with-deps" not in install:
+        failures.append(
+            f"{rel}: commented e2e job installs browsers without --with-deps — "
+            f"the download succeeds and every test then fails to launch"
+        )
+
+    if "npm run test:e2e" not in runs:
+        failures.append(f"{rel}: commented e2e job never runs the suite (`npm run test:e2e`)")
+
+    # Every step that executes a command needs a working-directory. Checking the
+    # job as a substring missed this: the job has three such steps, so deleting
+    # one leaves the text present and the check passes while that step silently
+    # runs from the repo root -- where there is no package.json, or worse, the
+    # wrong one.
+    #
+    # block_after() strips the comment prefix and the leading whitespace, so
+    # step keys sit at column 0 and `with:` sub-keys sit beside them. Anchoring
+    # at column 0 is therefore what separates a step key from a sub-key -- an
+    # earlier version anchored on the YAML indentation and never matched
+    # anything, which is worse than having no check at all.
+    steps = re.split(r"^- (?:name|uses):", "\n".join(e2e), flags=re.MULTILINE)[1:]
+    for step in steps:
+        has_run = re.search(r"^run:", step, re.MULTILINE)
+        has_wd = re.search(r"^working-directory:", step, re.MULTILINE)
+        if has_run and not has_wd:
+            name = re.search(r"name:\s*(.+)", step)
+            label = name.group(1).strip() if name else "unnamed step"
+            failures.append(
+                f"{rel}: commented e2e step {label!r} runs a command with no working-directory — "
+                f"it would execute from the repo root"
+            )
+    return failures
+
+
+
+
+def check_no_devcontainer_artifacts() -> list[str]:
+    failures: list[str] = []
+    devcontainer_path = Path("templates/.devcontainer")
+    if devcontainer_path.exists():
+        failures.append("templates/.devcontainer/ still exists — delete it")
+    for root, _, files in os.walk("templates"):
+        for fn in files:
+            try:
+                p = os.path.join(root, fn)
+                if os.path.isfile(p) and not fn.endswith((".png", ".jpg", ".jpeg", ".svg", ".ico")):
+                    with open(p, encoding="utf-8", errors="ignore") as fh:
+                        if "devcontainer" in fh.read().lower():
+                            failures.append(f"{p} still references devcontainer")
+                            break
+            except Exception:
+                pass
+    return failures
+
+
+def check_compose_forwards_both_tokens() -> list[str]:
+    failures: list[str] = []
+    p = Path("templates/docker-compose.yml.template")
+    if not p.exists():
+        failures.append("templates/docker-compose.yml.template missing")
+        return failures
+    text = p.read_text()
+    if "GH_TOKEN=${GH_TOKEN:-}" not in text:
+        failures.append("compose template missing GH_TOKEN forwarding")
+    if "GITHUB_TOKEN=${GITHUB_TOKEN:-}" not in text:
+        failures.append("compose template missing GITHUB_TOKEN forwarding")
+    return failures
+
+
+def check_compose_optional_blocks_are_valid() -> list[str]:
+    """The compose template's commented-out infra must stay valid when uncommented.
+
+    Postgres and Redis ship commented out, because enabling them unconditionally
+    would break the projects that need neither -- and most do not. The cost is
+    that nobody executes those lines, so they rot: an image tag that stops
+    existing, a health check dropped, a nested key left one space short of its
+    parent. It surfaces only for the one person who needs the service, at the
+    moment they uncomment it.
+
+    Same reasoning as the CI template's optional blocks, so the same textual
+    approach: extract each commented block and assert its structure. No YAML
+    library is needed, and none is available -- CI installs nothing.
+    """
+    failures: list[str] = []
+    rel = "templates/docker-compose.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+
+    def block_after(marker: str) -> list[str]:
+        """Collect the comment lines that follow a `# marker:` line."""
+        out: list[str] = []
+        collecting = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped == marker:
+                collecting = True
+                continue
+            if not collecting:
+                continue
+            if not stripped:
+                out.append("")
+                continue
+            if stripped.startswith("#"):
+                out.append(stripped)
+                continue
+            break
+        return out
+
+    for name in ("db", "redis"):
+        block = block_after(f"# {name}:")
+        if not block:
+            failures.append(f"{rel}: no commented `#{name}:` service block found")
+            continue
+        body = "\n".join(block)
+        if "image:" not in body:
+            failures.append(f"{rel}: commented {name} service has no `image:`")
+        # A dependency with no health check races whatever waits on it: compose
+        # reports the container as started before the database accepts queries,
+        # and the first migration fails for a reason that looks like a bug.
+        if "healthcheck:" not in body:
+            failures.append(
+                f"{rel}: commented {name} service has no `healthcheck:` — "
+                f"a dependency without one races the container that depends on it"
+            )
+        for key in ("test:", "interval:", "timeout:", "retries:"):
+            if key not in body:
+                failures.append(f"{rel}: commented {name} healthcheck is missing {key!r}")
+        if "ports:" not in body:
+            failures.append(f"{rel}: commented {name} service has no `ports:` entry")
+
+    # The named volume the db service mounts has to be declared, or the service
+    # starts on an anonymous volume and the data is gone with the container.
+    volumes = block_after("# volumes:")
+    if not volumes:
+        failures.append(f"{rel}: no commented `# volumes:` block found")
+    elif "pgdata:" not in "\n".join(volumes):
+        failures.append(
+            f"{rel}: commented volumes block does not declare `pgdata` — "
+            f"the db service mounts it, and an undeclared named volume is dropped"
+        )
+    return failures
+
+
+def check_no_literal_github_token_in_shipped_files() -> list[str]:
+    failures: list[str] = []
+    for root, _, files in os.walk("templates"):
+        for fn in files:
+            try:
+                p = os.path.join(root, fn)
+                if os.path.isfile(p) and fn.endswith((".yml", ".yaml", ".json", ".sh", ".md", ".env", ".template", ".txt")):
+                    with open(p, encoding="utf-8", errors="ignore") as fh:
+                        t = fh.read()
+                        if re.search(r'GH_TOKEN\s*=\s*[A-Za-z0-9_\-]{30,}', t):
+                            failures.append(f"{p} contains literal GH_TOKEN value")
+                        if re.search(r'GITHUB_TOKEN\s*=\s*[A-Za-z0-9_\-]{30,}', t):
+                            failures.append(f"{p} contains literal GITHUB_TOKEN value")
+            except Exception:
+                pass
+    return failures
+
+
+
+def _assigned_models(config_path: Path) -> dict[str, str]:
+    """Map agent name -> model id for every agent that names a model."""
+    config = json.loads(config_path.read_text())
+    out: dict[str, str] = {}
+    for name, cfg in config.get("agent", {}).items():
+        model = cfg.get("model")
+        if model:
+            out[name] = model
+    return out
+
+
+def check_documented_models_are_assigned() -> list[str]:
+    """A model id written in prose must be one the paired config actually assigns.
+
+    `AGENTS.md` restates the model ids so a reader learns what runs on what
+    without opening the JSON. That restatement is a copy, and an unverified copy
+    is worse than none: an id that no config assigns reads as authoritative and
+    spawns nothing, and it fails at spawn rather than at config load, so the
+    error surfaces as an agent that will not start.
+
+    Both files are checked against their own config, so a consumer copying
+    `templates/` gets the same guarantee for the example ids it ships.
+    """
+    failures: list[str] = []
+    for doc_rel, config_rel in (
+        ("AGENTS.md", "opencode.json"),
+        ("templates/AGENTS.md.template", "templates/opencode.json.template"),
+    ):
+        doc = ROOT / doc_rel
+        config_path = ROOT / config_rel
+        if not doc.exists() or not config_path.exists():
+            failures.append(f"{doc_rel} or {config_rel}: missing")
+            continue
+
+        assigned = set(_assigned_models(config_path).values())
+        named = set(MODEL_ID_RE.findall(doc.read_text()))
+
+        if not named:
+            failures.append(
+                f"{doc_rel}: names no model ids, so the prose cannot be checked "
+                f"against {config_rel} — either document the assignment or drop the claim"
+            )
+            continue
+
+        for model in sorted(named - assigned):
+            failures.append(
+                f"{doc_rel}: names model {model!r}, which {config_rel} assigns to no agent — "
+                f"the prose documents an id that does nothing"
+            )
+    return failures
+
+
+def check_reference_and_template_agree_on_models() -> list[str]:
+    """Root and template configs must assign the same model to the same agent.
+
+    This library's whole pattern is that `templates/` mirrors the root reference
+    files. Every other mirrored artefact is checked for drift -- instruction
+    sections, their content, their placeholders -- but the model assignments are
+    the one mirrored fact with nothing comparing them. A consumer copies the
+    template believing it is the configuration this repo validated, and gets a
+    different model for the same agent with no indication.
+
+    Only agents defined in both are compared: the template legitimately ships
+    extra agents (`visual`, `backend`, `frontend`) that this repo does not run.
+    """
+    failures: list[str] = []
+    reference = _assigned_models(ROOT / "opencode.json")
+    template = _assigned_models(ROOT / "templates/opencode.json.template")
+
+    for agent in sorted(set(reference) & set(template)):
+        if reference[agent] != template[agent]:
+            failures.append(
+                f"agent {agent!r}: reference assigns {reference[agent]!r} but "
+                f"templates/opencode.json.template assigns {template[agent]!r} — "
+                f"the template is the configuration consumers copy, so it must "
+                f"match the reference this repo validates"
+            )
+    return failures
+
+
+def check_plan_first_rule_reaches_writing_agents() -> list[str]:
+    """The plan-before-building rule must be stated in the agents that build.
+
+    `plan.md` forbids spawning `build`, which keeps a read-only agent read-only.
+    That is the enforcement in one direction only: nothing tells `build` that a
+    plan is a precondition for editing, so a vague request goes straight to
+    open files. The rule lives only in a convention section an agent may not
+    read, which is not the same as the rule being in front of the agent that
+    would break it.
+
+    Presence is what is checkable -- nothing at runtime can prove an agent read
+    a plan -- so this asserts the rule is stated in the prompts, and the table
+    says that plainly rather than implying behaviour is guaranteed.
+    """
+    failures: list[str] = []
+    for agent in PLAN_FIRST_AGENTS:
+        for rel in (
+            f".opencode/agents/{agent}.md",
+            f"templates/.opencode/agents/{agent}.md.template",
+        ):
+            path = ROOT / rel
+            if not path.exists():
+                # Not every writing agent ships in both tiers -- `visual` is
+                # template-only. A configured agent that is *missing* its prompt
+                # is a different defect, and `check_agents_have_prompt_files`
+                # already fails on it.
+                continue
+            if "## Plan first" not in path.read_text():
+                failures.append(
+                    f"{rel}: no `## Plan first` section — this agent changes files "
+                    f"and the prompt never tells it that a plan comes first"
+                )
+    return failures
+
+
+CHECKS = [
+    ("JSON configs parse strictly", check_json_parses),
+    ("reference files have no project placeholders", check_reference_files_are_clean),
+    ("templates keep their placeholders", check_templates_keep_placeholders),
+    ("instruction templates match their reference", check_instruction_templates_have_parity),
+    ("instruction templates keep their content", check_instruction_templates_keep_content),
+    ("instruction templates share their placeholders", check_instruction_templates_share_placeholders),
+    ("instruction config pointers resolve", check_instruction_config_pointers_resolve),
+    ("every agent has exactly one prompt source", check_agents_have_prompt_files),
+    ("secret-file guard denies real secrets", check_secret_guard),
+    ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),
+    ("shipped CI installs from lockfiles", check_ci_template_uses_locked_installs),
+    ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
+    (".opencode/.gitignore is not self-ignored", check_opencode_gitignore_not_self_ignored),
+    ("dependabot targets dev, not the default branch", check_dependabot_targets_dev),
+    ("no devcontainer artifacts ship", check_no_devcontainer_artifacts),
+    ("compose template forwards both GitHub tokens", check_compose_forwards_both_tokens),
+    ("compose optional blocks are valid", check_compose_optional_blocks_are_valid),
+    ("documented models are assigned", check_documented_models_are_assigned),
+    ("reference and template agree on models", check_reference_and_template_agree_on_models),
+    ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),
+    ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
+    ("this table matches the validator", check_agents_md_documents_every_check),
+]
+
+
+def main() -> int:
+    print("engineering-workflow — template library validation\n")
+    failed = 0
+    for label, check in CHECKS:
+        failures = check()
+        if failures is None:
+            # A dependency failed and reported itself. Reporting "ok" for a check
+            # that never ran would be a lie; reporting "fail" would be noise.
+            print(f"  skip  {label}")
+            continue
+        if failures:
+            failed += 1
+            print(f"  FAIL  {label}")
+            for failure in failures:
+                print(f"          {failure}")
+        else:
+            print(f"  ok    {label}")
+
+    print()
+    if failed:
+        print(f"FAILED: {failed} of {len(CHECKS)} checks")
+        return 1
+    print(f"PASSED: all {len(CHECKS)} checks")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

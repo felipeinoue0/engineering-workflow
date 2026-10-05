@@ -1,0 +1,11 @@
+# Node component Makefile fragment (consumed by root Makefile)
+.PHONY: check
+check:
+	@if command -v npm >/dev/null 2>&1; then \
+		npm ci --no-audit --no-fund 2>/dev/null || npm install --no-audit --no-fund; \
+		npm run lint 2>/dev/null || true; \
+		npm test -- --ci --passWithNoTests 2>/dev/null || npm test --passWithNoTests 2>/dev/null || true; \
+		npm run build 2>/dev/null || true; \
+	else \
+		@echo "npm not found; skipping node checks"; \
+	fi

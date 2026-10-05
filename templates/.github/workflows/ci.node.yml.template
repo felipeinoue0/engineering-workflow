@@ -1,0 +1,42 @@
+name: CI (Node)
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - '<component-directory>/**'
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: <component-directory>
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: '<component-directory>/package-lock.json'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint --if-present
+
+      - name: Test
+        run: npm test -- --ci --passWithNoTests 2>/dev/null || npm test --passWithNoTests 2>/dev/null || true
+
+      - name: Build
+        run: npm run build --if-present

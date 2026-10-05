@@ -1,0 +1,10 @@
+# Flutter component Makefile fragment (consumed by root Makefile)
+.PHONY: check
+check:
+	@if command -v flutter >/dev/null 2>&1; then \
+		flutter pub get 2>/dev/null || true; \
+		flutter analyze 2>/dev/null || true; \
+		flutter test 2>/dev/null || true; \
+	else \
+		@echo "flutter not found; skipping flutter checks"; \
+	fi

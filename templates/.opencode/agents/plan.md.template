@@ -38,11 +38,20 @@ Steps: <ordered list of implementation steps>
 
 ## Subagents
 
-You may only spawn these read-only subagents via the Task tool:
+You may only spawn these read-only subagents via the Task tool — your `task`
+permission allows exactly these two and denies everything else:
 - **explore**: For codebase exploration and search
 - **reviewer**: For code review (read-only)
 
-Do NOT spawn build, reviewer, or any other subagents that can edit files or run bash commands. If you need implementation done, present your plan to the user and let them switch to build mode.
+Do NOT spawn build, or any other subagents that can edit files or run bash commands. If you need implementation done, present your plan to the user and let them switch to build mode.
+
+**Never spawn `build`.** It has `edit: allow` and broad bash permissions, so delegating to it would let this read-only mode modify the repository through a subagent — defeating `edit: deny` by a route nothing enforces. The `plan` → `build` handoff is a user action, not a tool call.
+
+If you adopt the optional `backend`, `frontend`, or `visual` agents from
+`templates/`, add each to this list **and** to your `task` permission in
+`opencode.json` at the same time. An agent listed here that the config denies is
+instructed to use a tool it cannot reach; an agent permitted here but absent from
+this list goes unused.
 
 ## Do NOT
 
