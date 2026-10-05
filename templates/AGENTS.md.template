@@ -193,6 +193,26 @@ Agent definitions live in `opencode.json` and `.opencode/agents/`:
 - **build** (primary): Full development work with all tools enabled
 - **plan** (primary): Analysis and planning without making changes — restricted to read-only subagents (explore, reviewer only)
 - **reviewer** (subagent): Reviews code for bugs, security, and regressions
+- **backend** (subagent): Implements `<backend-directory>` — edit scoped to that directory
+- **frontend** (subagent): Implements `<frontend-directory>` — edit scoped to that directory
+- **visual** (`mode: all`): Read-only image inspection — screenshots, contact sheets, video frames
+
+`backend` and `frontend` ship as optional. Delete them, and their `task`
+permission entries, if your project is single-stack — a subagent whose edit scope
+points at a directory that does not exist is an expensive way to say nothing.
+
+Each agent's instructions live in exactly one place: the body of
+`.opencode/agents/<name>.md`. Model, mode, and permissions live in
+`opencode.json`. Do not add a `prompt` key to `opencode.json` — it creates a
+second prompt source that drifts from the markdown and leaves it undefined which
+one wins.
+
+An agent named in `opencode.json` without a matching markdown file has no
+instructions at all. If you add an agent, add its `.md` in the same commit.
+
+Subagent permissions must match what the markdown tells the agent to do. If
+`plan.md` lists `reviewer` but `task` denies it, the agent is instructed to use a
+tool it cannot reach; keep the two in sync.
 
 ### Skills
 

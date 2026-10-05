@@ -5,7 +5,6 @@
     "build": {
       "mode": "primary",
       "model": "opencode/big-pickle",
-      "prompt": "You are a senior full-stack developer. You implement features, fix bugs, and refactor code. Always follow existing patterns, run tests before committing, and use conventional commits.",
       "permission": {
         "edit": "allow",
         "bash": {
@@ -32,7 +31,8 @@
         "task": {
           "*": "deny",
           "explore": "allow",
-          "reviewer": "allow"
+          "reviewer": "allow",
+          "visual": "allow"
         },
         "skill": {
           "*": "allow"
@@ -42,7 +42,6 @@
     "plan": {
       "mode": "primary",
       "model": "opencode/mimo-v2.6-flash-free",
-      "prompt": "You are a software architect. Analyze requirements, explore the codebase, and create detailed implementation plans. Do not make any changes. Output: Goal, Files to modify, Dependencies, Risks, Steps.",
       "permission": {
         "edit": "deny",
         "bash": {
@@ -74,6 +73,133 @@
         },
         "skill": {
           "*": "allow"
+        }
+      }
+    },
+    "visual": {
+      "description": "Visual QA: inspects screenshots, contact sheets, and video frames (multimodal; reports findings as text)",
+      "mode": "all",
+      "model": "opencode/mimo-v2.6-flash-free",
+      "permission": {
+        "edit": "deny",
+        "bash": {
+          "*": "ask",
+          "ls*": "allow",
+          "printenv*": "deny",
+          "env": "deny",
+          "env *": "deny",
+          "docker compose config*": "deny",
+          "docker inspect*": "deny",
+          "cat < *": "deny",
+          "cat << *": "deny",
+          "*.env": "deny",
+          "*.envrc": "deny",
+          "* .env": "deny",
+          "* .envrc": "deny",
+          "*/.env": "deny",
+          "*/.envrc": "deny",
+          "* .env*": "deny",
+          "*/.env*": "deny",
+          "* .envrc*": "deny",
+          "*/.envrc*": "deny",
+          "*.env.*": "deny",
+          "* .env.*": "deny",
+          "*/.env.*": "deny",
+          "*.env.example": "allow",
+          "* .env.example": "allow",
+          "*/.env.example": "allow",
+          "*.env.example *": "allow",
+          "* .env.example *": "allow",
+          "*/.env.example *": "allow"
+        },
+        "task": {
+          "*": "deny"
+        },
+        "skill": {
+          "*": "deny"
+        }
+      }
+    },
+    "backend": {
+      "description": "Implements <backend-directory> routes, services, and business logic",
+      "mode": "subagent",
+      "permission": {
+        "edit": {
+          "<backend-directory>/**": "allow"
+        },
+        "bash": {
+          "*": "ask",
+          "cd <backend-directory>*": "allow",
+          "uv run*": "allow",
+          "uv sync*": "allow",
+          "python*": "allow",
+          "printenv*": "deny",
+          "env": "deny",
+          "env *": "deny",
+          "docker compose config*": "deny",
+          "docker inspect*": "deny",
+          "cat < *": "deny",
+          "cat << *": "deny",
+          "*.env": "deny",
+          "*.envrc": "deny",
+          "* .env": "deny",
+          "* .envrc": "deny",
+          "*/.env": "deny",
+          "*/.envrc": "deny",
+          "* .env*": "deny",
+          "*/.env*": "deny",
+          "* .envrc*": "deny",
+          "*/.envrc*": "deny",
+          "*.env.*": "deny",
+          "* .env.*": "deny",
+          "*/.env.*": "deny",
+          "*.env.example": "allow",
+          "* .env.example": "allow",
+          "*/.env.example": "allow",
+          "*.env.example *": "allow",
+          "* .env.example *": "allow",
+          "*/.env.example *": "allow"
+        }
+      }
+    },
+    "frontend": {
+      "description": "Implements UI components, pages, hooks, and client-side behavior",
+      "mode": "subagent",
+      "permission": {
+        "edit": {
+          "<frontend-directory>/**": "allow"
+        },
+        "bash": {
+          "*": "ask",
+          "cd <frontend-directory>*": "allow",
+          "npm*": "allow",
+          "npx*": "allow",
+          "printenv*": "deny",
+          "env": "deny",
+          "env *": "deny",
+          "docker compose config*": "deny",
+          "docker inspect*": "deny",
+          "cat < *": "deny",
+          "cat << *": "deny",
+          "*.env": "deny",
+          "*.envrc": "deny",
+          "* .env": "deny",
+          "* .envrc": "deny",
+          "*/.env": "deny",
+          "*/.envrc": "deny",
+          "* .env*": "deny",
+          "*/.env*": "deny",
+          "* .envrc*": "deny",
+          "*/.envrc*": "deny",
+          "*.env.*": "deny",
+          "* .env.*": "deny",
+          "*/.env.*": "deny",
+          "*.env.example": "allow",
+          "* .env.example": "allow",
+          "*/.env.example": "allow",
+          "*.env.example *": "allow",
+          "* .env.example *": "allow",
+          "*/.env.example *": "allow"
         }
       }
     }

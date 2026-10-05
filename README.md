@@ -59,7 +59,7 @@ The workflow follows a structured approach:
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
-| `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer) |
+| `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual) |
 | `.opencode/instructions/*.template` | Workflow and testing conventions |
 | `.github/workflows/ci.yml.template` | CI pipeline with label-gating |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |

@@ -22,7 +22,11 @@ Also read `PROJECT_CONTEXT.md` if it exists for structured project identity.
 
 ## Model
 
-This agent uses **Big Pickle** (free tier via OpenCode Zen). Configured in `opencode.json`.
+Configured in `opencode.json` — check that file for the current assignment
+rather than trusting a name recorded here. Verify any new id with
+`opencode models`: a catalog entry on models.dev does not guarantee the
+installed build offers it, and an unresolvable id fails at spawn rather
+than at config load.
 
 ## Rules
 

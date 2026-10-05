@@ -169,9 +169,18 @@ main          ← release merges
 
 Agent definitions live in `opencode.json` and `.opencode/agents/`:
 
-- **build** (primary): Full development work with all tools enabled. Model: Big Pickle.
-- **plan** (primary): Analysis and planning without making changes. Model: MiMo v2.5 Free.
-- **reviewer** (subagent): Reviews code for bugs, security, and regressions. Model: default (inherits MiMo v2.5 Free).
+- **build** (primary): Full development work with all tools enabled.
+- **plan** (primary): Analysis and planning without making changes.
+- **reviewer** (subagent): Reviews code for bugs, security, and regressions.
+
+Each agent's instructions live in exactly one place: the body of
+`.opencode/agents/<name>.md`. Model assignments, permissions, and mode live in
+`opencode.json`. Do not duplicate the prompt into `opencode.json` — two prompt
+sources for one agent drift apart, and nothing states which one wins.
+
+This repo is a template library with no application code, so it configures only
+these three. `backend`, `frontend`, and `visual` ship as templates under
+`templates/` for consuming projects that do have a backend and frontend.
 
 ### Skills
 
