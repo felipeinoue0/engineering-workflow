@@ -393,6 +393,20 @@ def _substantive_lines_by_section(path: Path) -> dict[str, int]:
 # for legitimate tightening while catching a stub (see #29 for measurements).
 CONTENT_PARITY_FLOOR = 0.90
 
+# Agents whose output drives a change, and so are the ones that need a plan
+# before they start. `build` edits files; `visual` never edits but its verdict
+# is what a human acts on, so an unplanned pass produces findings nobody can
+# use. `plan` and `reviewer` are excluded: one produces the plan, the other
+# reviews what already exists.
+PLAN_FIRST_AGENTS = ("build", "visual")
+
+# A model id as written in a config or in prose: provider-qualified, and
+# specific enough that a prose mention can be checked against the config.
+#
+# The lookbehind matters: without it this also matches `opencode/progress.md`
+# inside a path like `.opencode/progress.md`, which is a filename, not a model.
+MODEL_ID_RE = re.compile(r"(?<![./A-Za-z0-9_-])opencode/[A-Za-z0-9._-]+")
+
 
 def check_instruction_templates_keep_content() -> list[str]:
     """A shared heading must ship comparable content, not just the heading.
@@ -1111,6 +1125,122 @@ def check_no_literal_github_token_in_shipped_files() -> list[str]:
     return failures
 
 
+
+def _assigned_models(config_path: Path) -> dict[str, str]:
+    """Map agent name -> model id for every agent that names a model."""
+    config = json.loads(config_path.read_text())
+    out: dict[str, str] = {}
+    for name, cfg in config.get("agent", {}).items():
+        model = cfg.get("model")
+        if model:
+            out[name] = model
+    return out
+
+
+def check_documented_models_are_assigned() -> list[str]:
+    """A model id written in prose must be one the paired config actually assigns.
+
+    `AGENTS.md` restates the model ids so a reader learns what runs on what
+    without opening the JSON. That restatement is a copy, and an unverified copy
+    is worse than none: an id that no config assigns reads as authoritative and
+    spawns nothing, and it fails at spawn rather than at config load, so the
+    error surfaces as an agent that will not start.
+
+    Both files are checked against their own config, so a consumer copying
+    `templates/` gets the same guarantee for the example ids it ships.
+    """
+    failures: list[str] = []
+    for doc_rel, config_rel in (
+        ("AGENTS.md", "opencode.json"),
+        ("templates/AGENTS.md.template", "templates/opencode.json.template"),
+    ):
+        doc = ROOT / doc_rel
+        config_path = ROOT / config_rel
+        if not doc.exists() or not config_path.exists():
+            failures.append(f"{doc_rel} or {config_rel}: missing")
+            continue
+
+        assigned = set(_assigned_models(config_path).values())
+        named = set(MODEL_ID_RE.findall(doc.read_text()))
+
+        if not named:
+            failures.append(
+                f"{doc_rel}: names no model ids, so the prose cannot be checked "
+                f"against {config_rel} — either document the assignment or drop the claim"
+            )
+            continue
+
+        for model in sorted(named - assigned):
+            failures.append(
+                f"{doc_rel}: names model {model!r}, which {config_rel} assigns to no agent — "
+                f"the prose documents an id that does nothing"
+            )
+    return failures
+
+
+def check_reference_and_template_agree_on_models() -> list[str]:
+    """Root and template configs must assign the same model to the same agent.
+
+    This library's whole pattern is that `templates/` mirrors the root reference
+    files. Every other mirrored artefact is checked for drift -- instruction
+    sections, their content, their placeholders -- but the model assignments are
+    the one mirrored fact with nothing comparing them. A consumer copies the
+    template believing it is the configuration this repo validated, and gets a
+    different model for the same agent with no indication.
+
+    Only agents defined in both are compared: the template legitimately ships
+    extra agents (`visual`, `backend`, `frontend`) that this repo does not run.
+    """
+    failures: list[str] = []
+    reference = _assigned_models(ROOT / "opencode.json")
+    template = _assigned_models(ROOT / "templates/opencode.json.template")
+
+    for agent in sorted(set(reference) & set(template)):
+        if reference[agent] != template[agent]:
+            failures.append(
+                f"agent {agent!r}: reference assigns {reference[agent]!r} but "
+                f"templates/opencode.json.template assigns {template[agent]!r} — "
+                f"the template is the configuration consumers copy, so it must "
+                f"match the reference this repo validates"
+            )
+    return failures
+
+
+def check_plan_first_rule_reaches_writing_agents() -> list[str]:
+    """The plan-before-building rule must be stated in the agents that build.
+
+    `plan.md` forbids spawning `build`, which keeps a read-only agent read-only.
+    That is the enforcement in one direction only: nothing tells `build` that a
+    plan is a precondition for editing, so a vague request goes straight to
+    open files. The rule lives only in a convention section an agent may not
+    read, which is not the same as the rule being in front of the agent that
+    would break it.
+
+    Presence is what is checkable -- nothing at runtime can prove an agent read
+    a plan -- so this asserts the rule is stated in the prompts, and the table
+    says that plainly rather than implying behaviour is guaranteed.
+    """
+    failures: list[str] = []
+    for agent in PLAN_FIRST_AGENTS:
+        for rel in (
+            f".opencode/agents/{agent}.md",
+            f"templates/.opencode/agents/{agent}.md.template",
+        ):
+            path = ROOT / rel
+            if not path.exists():
+                # Not every writing agent ships in both tiers -- `visual` is
+                # template-only. A configured agent that is *missing* its prompt
+                # is a different defect, and `check_agents_have_prompt_files`
+                # already fails on it.
+                continue
+            if "## Plan first" not in path.read_text():
+                failures.append(
+                    f"{rel}: no `## Plan first` section — this agent changes files "
+                    f"and the prompt never tells it that a plan comes first"
+                )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1129,6 +1259,9 @@ CHECKS = [
     ("no devcontainer artifacts ship", check_no_devcontainer_artifacts),
     ("compose template forwards both GitHub tokens", check_compose_forwards_both_tokens),
     ("compose optional blocks are valid", check_compose_optional_blocks_are_valid),
+    ("documented models are assigned", check_documented_models_are_assigned),
+    ("reference and template agree on models", check_reference_and_template_agree_on_models),
+    ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]

@@ -129,6 +129,7 @@ Backend reads from `<env-file-path>` (gitignored):
 
 - **Assignee**: `<your-github-username>` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
 - **GitHub credentials**: `GH_TOKEN` or `GITHUB_TOKEN` — either name works. Do not set either here: values belong in the host environment, and reach a container only through the runtime interpolation in `docker-compose.yml.template`. `workflow.md` names these variables, so whoever configures the project knows which ones to set.
+- **Model assignments**: an example, not a recommendation — `opencode.json` assigns `opencode/big-pickle` to `build` and `opencode/mimo-v2.6-flash-free` to `plan`. Change them to whatever your install offers; no prompt depends on which model an agent runs. Verify an id with `opencode models` first: a catalog entry on models.dev does not guarantee your installed build offers it, and an unresolvable id fails at spawn rather than at config load.
 - Linting: <linter name> for <which parts>
 - Testing: <test framework> for <which parts>
 - CI: GitHub Actions runs lint + build + test on `dev` → `main` PRs only — never on feature branch PRs or push to `dev`
