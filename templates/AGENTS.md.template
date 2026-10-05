@@ -128,6 +128,7 @@ Backend reads from `<env-file-path>` (gitignored):
 
 ## Key Conventions
 
+- **Assignee**: `<your-github-username>` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
 - Linting: <linter name> for <which parts>
 - Testing: <test framework> for <which parts>
 - CI: GitHub Actions runs lint + build + test on `dev` → `main` PRs only — never on feature branch PRs or push to `dev`

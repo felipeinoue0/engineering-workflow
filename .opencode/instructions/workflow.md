@@ -7,7 +7,7 @@ the issue and PR assigned, labeled, linked, and commented at each milestone.
 
 ### GitHub conventions (apply to every step)
 
-- **Assignee**: configure per project (see `ASSIGNEE` in your project's AGENTS.md)
+- **Assignee**: set `ASSIGNEE` in your project's `AGENTS.md` to your GitHub handle; the commands below use it
 - **Labels**: match the commit type (see table below)
 - **Milestones**: every issue must be assigned to a milestone (see "Milestone conventions" below)
 - **Comments**: post at every milestone (see "Comment milestones" below)
@@ -52,7 +52,7 @@ No orphaned branches, PRs, or issues. Every piece of work is linked.
 
 - Every issue MUST be assigned to a milestone before work begins
 - Milestones represent releases or sprint iterations
-- Use `gh issue edit <number> --milestone "<milestone-name>"`
+- Use `gh issue edit <issue-number> --milestone "<milestone-name>"`
 - When creating issues, assign to the current active milestone
 - Track milestone progress on the GitHub Milestones page
 
@@ -62,7 +62,7 @@ Post these comments automatically — no user prompting required:
 
 | # | Milestone | Target | Template |
 |---|-----------|--------|----------|
-| 1 | Issue created | issue | `Starting work on this — Milestone: <milestone>` |
+| 1 | Issue created | issue | `Starting work on this — Milestone: <milestone-name>` |
 | 2 | PR opened | issue | `PR opened: #<pr-number>` |
 | 3 | PR opened | PR | Summary of changes + `Closes #<issue-number>` |
 | 4 | Merged to dev | issue | `Merged into dev — ready for release` |
@@ -83,10 +83,10 @@ Post these comments automatically — no user prompting required:
     --title "<type>: <short description>" \
     --body "<problem statement / acceptance criteria>" \
     --label "<label per mapping table>" \
-    --assignee <assignee> \
+    --assignee <your-github-username> \
     --milestone "<milestone-name>"
   ```
-- **Comment on the issue**: `gh issue comment <issue-number> --body "Starting work on this — Milestone: <milestone>"`
+- **Comment on the issue**: `gh issue comment <issue-number> --body "Starting work on this — Milestone: <milestone-name>"`
 - Output: Goal, Files to modify, Dependencies, Risks, Steps
 - Get user approval before proceeding to implementation
 
@@ -136,7 +136,7 @@ gh pr create \
   --title "<type>: <description>" \
   --body "<template>" \
   --label "<label per mapping table>" \
-  --assignee <assignee> \
+  --assignee <your-github-username> \
   --base dev
 ```
 
@@ -151,11 +151,11 @@ gh pr create \
 - Only merge when explicitly instructed
 - Prefer squash merge, then delete the branch:
   ```bash
-  gh pr merge <number> --squash --delete-branch
+  gh pr merge <pr-number> --squash --delete-branch
   ```
 - After merging to `dev`:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "Merged into dev — ready for release"`
-  - **Comment on the PR**: `gh pr comment <number> --body "Merged into dev — thanks!"`
+  - **Comment on the PR**: `gh pr comment <pr-number> --body "Merged into dev — thanks!"`
   - **Close the issue**: `gh issue close <issue-number>`
     - Required, not optional. `Closes #N` in a PR body closes an issue only when
       the PR merges into the repository's **default** branch, which is `main`
@@ -204,11 +204,11 @@ gh pr create \
 - **Ask user to confirm merge**: "CI passed. Ready to merge dev to main?"
 - Only merge after user confirms:
   ```bash
-  gh pr merge <number> --squash --delete-branch
+  gh pr merge <pr-number> --squash --delete-branch
   ```
 - After merging:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "Released in <commit-sha>"`
-  - **Comment on the PR**: `gh pr comment <number> --body "Released — thanks!"`
+  - **Comment on the PR**: `gh pr comment <pr-number> --body "Released — thanks!"`
 - **Always return to dev after release merge**:
   ```bash
   git checkout dev

@@ -95,6 +95,8 @@ Runs `scripts/validate.py`, which asserts:
 | Templates keep their placeholders | Each parameterized template still carries its markers — catches a project path getting hardcoded into a copyable file |
 | Instruction templates match their reference | Every section in `.opencode/instructions/*.md` exists in its template counterpart — catches a rule being documented here but shipped nowhere |
 | Instruction templates keep their content | Each shared section ships at least 90% of the reference's substantive lines — catches a heading present in both files but gutted to a stub in the template |
+| Instruction templates share their placeholders | Reference and template name every placeholder identically — catches one file using `<milestone>` where the other uses `<milestone-name>`, so a copied project is never handed a name the reference never mentions |
+| Instruction config pointers resolve | A constant the instructions tell an agent to read from `AGENTS.md` — like `ASSIGNEE` — is defined in both the root and the template copy, so the instruction resolves in a copied project too |
 | Every agent has exactly one prompt source | Each agent in the config has a matching markdown file, and no `prompt` key in the JSON to drift against it |
 | Secret-file guard denies real secrets | Permission tables are resolved as OpenCode resolves them (last match wins, agent over global) against a corpus of leak commands, for every agent in both configs |
 | Shipped CI paths match its working directories | A `paths:` filter naming a directory no job builds is a *valid* workflow that never triggers — CI that never runs looks fine, so there is no failure to notice |
@@ -138,6 +140,7 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 
 ## Key Conventions
 
+- **Assignee**: `fiwon123` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
 - **Two-tier branch model**: `main` (release only) ← `dev` (integration) ← feature branches
 - **Issue-first workflow**: No code without an issue — open/organize, create branch, build, test, PR
 - **Conventional commits**: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`

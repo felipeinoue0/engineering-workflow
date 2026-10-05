@@ -508,6 +508,96 @@ def check_agents_md_documents_every_check() -> list[str]:
     return failures
 
 
+def check_instruction_templates_share_placeholders() -> list[str]:
+    """Reference and template must name each placeholder identically.
+
+    `workflow.md` is both the working example for this repo and the source of
+    `workflow.md.template`, so the two should differ only in project-specific
+    values -- not in what they call a placeholder. They diverged three ways
+    (#31): `<assignee>` against `<your-github-username>` for one concept,
+    `<milestone>` against `<milestone-name>` for another, and bare `<number>`
+    used for both `gh issue edit` and `gh pr merge`.
+
+    Comparing the *set* of tokens rather than their counts is deliberate: the
+    template may legitimately use a token one more time, for a template-only
+    hint. Two different tokens for the same job is the defect, not an extra
+    mention of a correctly-named one.
+
+    Scoped to the instruction-file pair. `AGENTS.md` and its template
+    legitimately differ here -- one holds real values (`fiwon123`), the other
+    holds placeholders (`<your-github-username>`) -- which is the same
+    asymmetry that makes section-size parity inapplicable to that pair (#29).
+    Requiring them to match would force a project placeholder into a reference
+    file, which `reference files have no project placeholders` forbids.
+    """
+    failures = []
+    for reference_rel, template_rel in INSTRUCTION_PAIRS.items():
+        reference = ROOT / reference_rel
+        template = ROOT / template_rel
+        if not reference.exists() or not template.exists():
+            continue  # existence is the parity check's job
+
+        ref_tokens = set(PLACEHOLDER_RE.findall(reference.read_text()))
+        tpl_tokens = set(PLACEHOLDER_RE.findall(template.read_text()))
+
+        for only_ref in sorted(ref_tokens - tpl_tokens):
+            failures.append(
+                f"{reference_rel} uses placeholder {only_ref}, which {template_rel} does not -- "
+                f"a copied project would never see the name the reference uses"
+            )
+        for only_tpl in sorted(tpl_tokens - ref_tokens):
+            failures.append(
+                f"{template_rel} uses placeholder {only_tpl}, which {reference_rel} does not -- "
+                f"the reference is meant to be a working example of what the template ships"
+            )
+    return failures
+
+
+# A backticked ALL-CAPS identifier reads as a configuration constant an agent is
+# told to go and find -- "set `ASSIGNEE` in your project's AGENTS.md".
+CONFIG_POINTER_RE = re.compile(r"`([A-Z][A-Z0-9_]{2,})`")
+
+# Where such a constant is expected to be defined.
+CONFIG_DEFINITION_SITES = ["AGENTS.md", "templates/AGENTS.md.template"]
+
+
+def check_instruction_config_pointers_resolve() -> list[str]:
+    """A constant the instructions tell an agent to look up must actually be defined.
+
+    `workflow.md` said "see `ASSIGNEE` in your project's AGENTS.md". Neither
+    AGENTS.md defined it, so the instruction pointed at nothing and an agent
+    following it had to guess (#31).
+
+    Any ALL-CAPS backticked token in the instruction files is treated as such a
+    pointer, so a future constant gets the same guard without editing this check.
+    The token must appear in both AGENTS.md files: the root one, which carries
+    real values, and the template, which carries placeholders. Requiring both is
+    the point -- a pointer that resolves here and not in a copied project still
+    ships broken.
+    """
+    pointers = set()
+    for reference_rel, template_rel in INSTRUCTION_PAIRS.items():
+        for rel in (reference_rel, template_rel):
+            path = ROOT / rel
+            if not path.exists():
+                continue
+            pointers.update(CONFIG_POINTER_RE.findall(path.read_text()))
+
+    failures = []
+    for pointer in sorted(pointers):
+        for site in CONFIG_DEFINITION_SITES:
+            path = ROOT / site
+            if not path.exists():
+                failures.append(f"{site}: missing, so `{pointer}` cannot be resolved")
+                continue
+            if pointer not in path.read_text():
+                failures.append(
+                    f"{site}: does not define `{pointer}`, which the instruction files tell "
+                    f"agents to read from it -- the instruction points at nothing"
+                )
+    return failures
+
+
 def check_templates_keep_placeholders() -> list[str]:
     """Templates are copyable: they must keep their project-specific markers."""
     failures = []
@@ -895,6 +985,8 @@ CHECKS = [
     ("templates keep their placeholders", check_templates_keep_placeholders),
     ("instruction templates match their reference", check_instruction_templates_have_parity),
     ("instruction templates keep their content", check_instruction_templates_keep_content),
+    ("instruction templates share their placeholders", check_instruction_templates_share_placeholders),
+    ("instruction config pointers resolve", check_instruction_config_pointers_resolve),
     ("every agent has exactly one prompt source", check_agents_have_prompt_files),
     ("secret-file guard denies real secrets", check_secret_guard),
     ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),
