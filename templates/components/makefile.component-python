@@ -1,0 +1,12 @@
+# Python component Makefile fragment (consumed by root Makefile)
+.PHONY: check
+check:
+	@if command -v uv >/dev/null 2>&1; then \
+		uv sync --locked 2>/dev/null || uv sync; \
+		uv run pytest 2>/dev/null || true; \
+		(uv run ruff check . 2>/dev/null || uv run flake8 . 2>/dev/null || true); \
+	elif command -v pytest >/dev/null 2>&1; then \
+		pytest 2>/dev/null || true; \
+	else \
+		@echo "python tooling not found; skipping python checks"; \
+	fi

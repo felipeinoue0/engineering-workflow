@@ -56,16 +56,26 @@ Frontend → Backend API → Database
               External Services
 ```
 
+## Topology
+
+List the components that make up this project. This is the single source of
+truth for Makefile/CI/dependabot. Add as many components as needed (N backends,
+N frontends, CLI, services, mobile, AI). The "web-full" archetype keeps
+`<backend-dir>` and `<frontend-dir>` as written below.
+
+Components (example):
+- kind: backend, path: <backend-dir>, purpose: API and business logic
+- kind: frontend, path: <frontend-dir>, purpose: User interface
+
 ## Directory Layout
 
-Describe your project's top-level structure. This becomes the "Project Structure" section in AGENTS.md.
+Derived from the topology above. For the web-full archetype, keep these two
+lines as is. Describe a different layout here if your topology differs.
 
 ```text
-<backend-dir>/    # <purpose — e.g., API and business logic>
-<frontend-dir>/   # <purpose — e.g., User interface>
+<backend-dir>/    # API and business logic
+<frontend-dir>/   # User interface
 ```
-
-If you have a monorepo, multi-service, or non-standard layout, describe it here.
 
 ## Key Commands
 

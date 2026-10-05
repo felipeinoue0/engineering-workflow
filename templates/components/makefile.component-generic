@@ -1,0 +1,4 @@
+# Generic component Makefile fragment (consumed by root Makefile)
+.PHONY: check
+check:
+	@echo "No check defined for this component; edit its Makefile to add checks."

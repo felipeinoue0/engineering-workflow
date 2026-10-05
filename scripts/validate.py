@@ -103,7 +103,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/ISSUE_TEMPLATE/bug_report.md.template": ["<your-github-username>"],
     "templates/.github/ISSUE_TEMPLATE/feature_request.md.template": ["<your-github-username>"],
     "templates/dependabot.yml.template": ["<backend-directory>", "<frontend-directory>"],
-    "templates/Makefile.template": ["<backend-test-command>", "<frontend-lint-command>", "<backend-directory>"],
+    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/docker-compose.yml.template": ["<project-name>", "<host-port>", "<container-port>", "<version>", "<db-user>", "<db-password>", "<db-name>", "<db-host-port>", "<redis-host-port>"],
     "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
     "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
