@@ -4,8 +4,11 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "backend/**"
-      - "frontend/**"
+      # Keep these in sync with <backend-directory>/<frontend-directory> below.
+      # A hardcoded path here that the working-directory does not use makes the
+      # workflow valid but never triggered -- a silent no-op CI.
+      - "<backend-directory>/**"
+      - "<frontend-directory>/**"
       - ".github/workflows/**"
       - "package.json"
       - "package-lock.json"

@@ -1,8 +1,22 @@
 version: 2
+
+# Fill in <backend-directory> and <frontend-directory> to match your layout.
+#
+# target-branch: "dev" is load-bearing. Without it, Dependabot opens PRs
+# against your default branch (usually `main`) and bypasses the `dev`
+# integration branch entirely -- dependency bumps would land straight on the
+# release branch. See AGENTS.md -> Two-tier branch model.
+#
+# The `groups` blocks below are an EXAMPLE for a Python + React project.
+# Replace the patterns with the ecosystems your project actually uses, or
+# delete a block entirely -- a `pip` group over a directory with no
+# pyproject.toml never matches anything.
+
 updates:
-  # Backend dependencies (pip/uv)
+  # Backend dependencies
   - package-ecosystem: "pip"
-    directory: "/backend"
+    directory: "<backend-directory>"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -12,6 +26,7 @@ updates:
     commit-message:
       prefix: "deps"
     groups:
+      # Example groupings -- replace with your own
       core:
         patterns:
           - "fastapi"
@@ -22,9 +37,10 @@ updates:
           - "openai"
           - "pgvector"
 
-  # Frontend dependencies (npm)
+  # Frontend dependencies
   - package-ecosystem: "npm"
-    directory: "/frontend"
+    directory: "<frontend-directory>"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -34,6 +50,7 @@ updates:
     commit-message:
       prefix: "deps"
     groups:
+      # Example groupings -- replace with your own
       react:
         patterns:
           - "react"
@@ -48,6 +65,7 @@ updates:
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "weekly"
       day: "monday"

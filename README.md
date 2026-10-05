@@ -58,14 +58,62 @@ The workflow follows a structured approach:
 | `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
+| `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer) |
 | `.opencode/instructions/*.template` | Workflow and testing conventions |
 | `.github/workflows/ci.yml.template` | CI pipeline with label-gating |
+| `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
 | `.github/pull_request_template.md.template` | PR template |
 | `.devcontainer/devcontainer.json.template` | Dev Container configuration |
 | `.gitignore.template` | Comprehensive gitignore |
-| `dependabot.yml.template` | Dependabot with dependency grouping |
+| `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
+
+## Placeholders
+
+Every `<placeholder>` must be replaced before the workflow functions. Copying a
+template without filling these produces a valid-looking but silent no-op.
+
+| Placeholder | Appears in | Set to |
+|-------------|-----------|--------|
+| `<project-name>` | `PROJECT_CONTEXT.md.template` | Your project's name |
+| `<backend-directory>` | `ci.yml.template`, `dependabot.yml.template` | Backend path (e.g. `backend`) |
+| `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template` | Frontend path (e.g. `frontend`) |
+| `<entry-point>` | `ci.yml.template` | Backend entry module (e.g. `main.py`) |
+| `<your-github-username>` | `CODEOWNERS.template`, issue/PR templates, `workflow.md.template` | GitHub handle for `ASSIGNEE` and code review |
+| `<install-command>` | `devcontainer.json.template` | Project dependency install command |
+| `<package-manager>` | `AGENTS.md.template` | `uv`, `poetry`, `npm`, etc. |
+| `<backend-test-command>`, `<frontend-test-command>`, `<backend-lint-command>`, `<frontend-lint-command>`, `<frontend-build-command>` | `testing.md.template` | Real commands from your project |
+| `<run-dev-command>`, `<run-migrations>` | `AGENTS.md.template` | Commands for local development |
+| `<env-file-path>` | `AGENTS.md.template` | Path to your env file (never its contents) |
+
+Verify nothing is left before committing:
+
+```bash
+grep -rn '<[a-z-]*-[a-z-]*>' templates/ | grep -v '\.template:.*#'
+```
+
+### Copying templates
+
+**Copy `*.template` files individually and strip the suffix.** Do not
+`cp -r templates/ <project>/`:
+
+- The generated `.opencode/node_modules/` and `.opencode/package.json` are
+  gitignored, so they are absent from `git ls-files` — but they are still on
+  disk in a working checkout (~63 MB of opencode plugin dependencies). `cp -r`
+  copies them anyway, along with a stray `package.json` your project does not own.
+- The `.template` suffix is what marks a file as unconfigured. Renaming on copy
+  is the signal that you filled it in.
+
+```bash
+# example: pull one template into a target project, rename, then edit
+cp templates/AGENTS.md.template            ../myproject/AGENTS.md
+cp templates/dependabot.yml.template       ../myproject/.github/dependabot.yml
+cp -r templates/.opencode/.gitignore       ../myproject/.opencode/.gitignore
+```
+
+Note `.opencode/.gitignore` is an exception: it has no `.template` suffix,
+because it needs no configuration and must ship byte-for-byte.
 
 ## Philosophy
 
