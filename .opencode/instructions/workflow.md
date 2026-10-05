@@ -20,12 +20,18 @@ Every change must be traceable end-to-end:
 | From | To | How |
 |------|-----|-----|
 | Branch | Issue | Branch name includes issue number: `feat/42-skill-timeout` |
-| PR | Issue | `Closes #<number>` in PR body |
-| PR | Milestone | `gh pr edit <number> --milestone "<name>"` |
-| Issue | Milestone | `gh issue edit <number> --milestone "<name>"` |
+| PR | Issue | `Closes #<issue-number>` in PR body — links only; see the note below |
+| PR | Milestone | `gh pr edit <pr-number> --milestone "<milestone-name>"` |
+| Issue | Milestone | `gh issue edit <issue-number> --milestone "<milestone-name>"` |
 | Commit | Issue | Conventional commit with issue context |
 
 No orphaned branches, PRs, or issues. Every piece of work is linked.
+
+> **`Closes #N` does not close the issue on a `dev` merge.** GitHub auto-closes
+> a linked issue only when the PR merges into the repository's *default* branch,
+> which is `main`. Feature PRs merge into `dev`, so `Closes #N` gives you the
+> cross-reference and nothing more. The issue is closed explicitly in step 6
+> with `gh issue close`.
 
 ### Label mapping (commit type → GitHub label)
 
@@ -61,10 +67,11 @@ Post these comments automatically — no user prompting required:
 | 3 | PR opened | PR | Summary of changes + `Closes #<issue-number>` |
 | 4 | Merged to dev | issue | `Merged into dev — ready for release` |
 | 5 | Merged to dev | PR | `Merged into dev — thanks!` |
-| 6 | dev → main PR opened | issue | `Release PR opened: #<pr-number>` |
-| 7 | CI passed | issue | `CI passed — ready to merge to main` |
-| 8 | Merged to main | issue | `Released in <commit-sha>` |
-| 9 | Merged to main | PR | `Released — thanks!` |
+| 6 | Merged to dev | issue | **Close it** — `gh issue close <issue-number>`, see step 6 |
+| 7 | dev → main PR opened | issue | `Release PR opened: #<pr-number>` |
+| 8 | CI passed | issue | `CI passed — ready to merge to main` |
+| 9 | Merged to main | issue | `Released in <commit-sha>` |
+| 10 | Merged to main | PR | `Released — thanks!` |
 
 ### 1. Plan
 
@@ -149,6 +156,16 @@ gh pr create \
 - After merging to `dev`:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "Merged into dev — ready for release"`
   - **Comment on the PR**: `gh pr comment <number> --body "Merged into dev — thanks!"`
+  - **Close the issue**: `gh issue close <issue-number>`
+    - Required, not optional. `Closes #N` in a PR body closes an issue only when
+      the PR merges into the repository's **default** branch, which is `main`
+      here. A feature PR merges into `dev`, so its `Closes #N` links the issue
+      and closes nothing. Without this step issues stay open forever.
+    - Closing here rather than at release keeps the milestone tracker live —
+      GitHub computes milestone progress from closed issues — and keeps step 7's
+      "all milestone issues are complete" check satisfiable before release. If
+      issues only closed during the release merge, that check could never be
+      verified in advance.
 - **Always return to dev after merge**:
   ```bash
   git checkout dev
@@ -176,6 +193,11 @@ gh pr create \
     --base main
   ```
 - CI runs automatically on this PR
+- **This PR closes no issues.** Every issue in the milestone was closed when its
+  PR merged to `dev` (step 6), so `Closes #N` here would be a no-op at best.
+  If an issue turns out to still be open at release time, close it explicitly
+  rather than adding a `Closes` clause to this PR — the milestone check in the
+  step above is what should have caught it.
 - **Comment on the issue**: `gh issue comment <issue-number> --body "Release PR opened: #<pr-number>"`
 - After CI passes:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "CI passed — ready to merge to main"`
