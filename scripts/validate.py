@@ -465,6 +465,224 @@ def check_dependabot_targets_dev() -> list[str]:
     return failures
 
 
+def check_ci_template_paths_match_working_directory() -> list[str]:
+    """The shipped CI's `paths:` filter must name the same directories it builds.
+
+    A workflow whose `paths:` mentions a directory no job actually uses is
+    *valid* — it just never triggers, and a CI that never runs reports nothing
+    and looks fine. That is the worst shape a CI failure can take, because there
+    is no failure to notice.
+
+    The template already warns about this in a comment, which is not a check:
+    comments are read once at authoring and never again, whereas this runs on
+    every commit.
+    """
+    failures = []
+    rel = "templates/.github/workflows/ci.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+
+    # Directories the jobs actually operate in.
+    working_dirs = set(re.findall(r"working-directory:\s*<([a-z0-9-]+)>", text))
+
+    # Every `something/**` entry in the trigger filter. Each must either be a
+    # directory placeholder or a path that is not a job's working directory --
+    # a literal `backend/**` beside `working-directory: <backend-directory>` is
+    # the substitution trap: it looks right, and it silently desynchronizes the
+    # moment someone renames one and not the other.
+    filter_entries = re.findall(r'^\s*-\s*"([^"]+)/\*\*"', text, re.MULTILINE)
+    path_filter_dirs = {
+        entry[1:-1]
+        for entry in filter_entries
+        if entry.startswith("<") and entry.endswith(">")
+    }
+    # Entries that are legitimately not a job working directory.
+    non_working_dir_entries = {".github/workflows"}
+
+    if not working_dirs:
+        failures.append(f"{rel}: no working-directory values found — is the template still shaped as expected?")
+    if not path_filter_dirs:
+        failures.append(f"{rel}: no quoted directory placeholder in paths: — the filter is not scoped")
+
+    for directory in sorted(working_dirs - path_filter_dirs):
+        failures.append(
+            f"{rel}: jobs build <{directory}> but paths: does not include <{directory}>/** — "
+            f"CI would never trigger on changes there"
+        )
+    # The reverse direction matters too. If a job stops building a directory but
+    # the filter still names it, the workflow looks complete and there is no
+    # error at all — the drift is invisible from the filter side.
+    for directory in sorted(path_filter_dirs - working_dirs):
+        failures.append(
+            f"{rel}: paths: includes <{directory}>/** but no job builds <{directory}> — "
+            f"a working-directory was renamed and the filter was not"
+        )
+    for entry in filter_entries:
+        if entry.startswith("<") and entry.endswith(">"):
+            continue
+        if entry in non_working_dir_entries:
+            continue
+        failures.append(
+            f"{rel}: paths: contains a hardcoded directory {entry!r} beside directory placeholders — "
+            f"use <your-directory-placeholder> so both sides move together"
+        )
+    return failures
+
+
+def check_ci_template_uses_locked_installs() -> list[str]:
+    """The shipped CI must install from lockfiles, not re-resolve them.
+
+    `npm install` and `uv sync` both rewrite the lockfile when it has drifted
+    from the manifest. On a runner that edit is discarded, so CI can pass
+    against a dependency set nobody reviewed. The locked forms fail instead.
+    """
+    failures = []
+    rel = "templates/.github/workflows/ci.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    # Strip comment-only lines so the commented-out e2e job does not trip this.
+    active = "\n".join(
+        line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")
+    )
+
+    for command, locked in (
+        ("npm install", "npm ci"),
+        ("uv sync", "uv sync --locked"),
+    ):
+        for lineno, line in enumerate(active.splitlines(), 1):
+            stripped = line.strip()
+            if stripped == command:
+                failures.append(f"{rel}:{lineno}: `{command}` re-resolves the lockfile; use `{locked}`")
+    if "npm ci" not in active:
+        failures.append(f"{rel}: no active `npm ci` step")
+    if "uv sync --locked" not in active:
+        failures.append(f"{rel}: no active `uv sync --locked` step")
+    return failures
+
+
+def check_ci_template_optional_blocks_are_valid() -> list[str]:
+    """The CI template's commented-out blocks must stay valid when uncommented.
+
+    `services:` and the Playwright job ship commented out, because enabling
+    them unconditionally would break projects that do not need them. The cost is
+    that nobody executes those lines — so they rot. A service block that lost a
+    key, or an e2e job with a step indentation slip, stays invisible until the
+    one person who needs it uncomments it and hits a parse error at 3am.
+
+    So uncomment them here and parse. This needs no YAML library: the check
+    extracts the block and asserts its structure textually, which is enough to
+    catch the rot (a dropped `options:` health check, a mangled key).
+    """
+    failures = []
+    rel = "templates/.github/workflows/ci.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+
+    def block_after(marker: str) -> list[str]:
+        """Collect the comment lines that follow an indented `# marker:`."""
+        lines = text.splitlines()
+        out: list[str] = []
+        collecting = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped == marker:
+                collecting = True
+                continue
+            if collecting:
+                if not stripped:
+                    out.append("")
+                    continue
+                if stripped.startswith("#"):
+                    out.append(stripped.lstrip("#").lstrip())
+                    continue
+                break
+        return out
+
+    services = block_after("# services:")
+    if not services:
+        failures.append(f"{rel}: no commented `# services:` block found")
+    else:
+        body = "\n".join(services)
+        for key in ("postgres:", "redis:", "image:", "ports:", "options:"):
+            if key not in body:
+                failures.append(f"{rel}: commented services block is missing {key!r}")
+        # A service without a health check races the test suite. That is the
+        # single most common cause of "passes locally, flakes in CI".
+        if body.count("--health-cmd") < 2:
+            failures.append(
+                f"{rel}: commented services block has fewer than 2 --health-cmd entries — "
+                f"a service without one races the suite that uses it"
+            )
+        # A `ports:` key with no mapping under it is not a service. Compare the
+        # key count to the port count so an emptied block is caught.
+        if body.count("ports:") != len(re.findall(r"-\s*\d+:\d+", body)):
+            failures.append(
+                f"{rel}: commented services block has a `ports:` entry with no port mapping — "
+                f"the service would never be reachable from the test job"
+            )
+
+    e2e = block_after("# frontend-e2e:")
+    if not e2e:
+        failures.append(f"{rel}: no commented `# frontend-e2e:` job found")
+        return failures
+
+    body = "\n".join(e2e)
+    for needle in ("uses: actions/checkout@", "run: npm ci", "working-directory: <frontend-directory>"):
+        if needle not in body:
+            failures.append(f"{rel}: commented e2e job is missing {needle!r}")
+
+    # Match against the `run:` lines specifically. An earlier version of this
+    # check searched the whole block and matched the word `--with-deps` in its
+    # own explanatory comment, so dropping the flag from the actual command
+    # passed. A check that cannot fail is worse than none.
+    run_lines = [line.strip() for line in e2e if line.strip().startswith("run:")]
+    runs = "\n".join(run_lines)
+
+    install = next((line for line in run_lines if "playwright install" in line), None)
+    if install is None:
+        failures.append(f"{rel}: commented e2e job never installs a browser")
+    elif "--with-deps" not in install:
+        failures.append(
+            f"{rel}: commented e2e job installs browsers without --with-deps — "
+            f"the download succeeds and every test then fails to launch"
+        )
+
+    if "npm run test:e2e" not in runs:
+        failures.append(f"{rel}: commented e2e job never runs the suite (`npm run test:e2e`)")
+
+    # Every step that executes a command needs a working-directory. Checking the
+    # job as a substring missed this: the job has three such steps, so deleting
+    # one leaves the text present and the check passes while that step silently
+    # runs from the repo root -- where there is no package.json, or worse, the
+    # wrong one.
+    #
+    # block_after() strips the comment prefix and the leading whitespace, so
+    # step keys sit at column 0 and `with:` sub-keys sit beside them. Anchoring
+    # at column 0 is therefore what separates a step key from a sub-key -- an
+    # earlier version anchored on the YAML indentation and never matched
+    # anything, which is worse than having no check at all.
+    steps = re.split(r"^- (?:name|uses):", "\n".join(e2e), flags=re.MULTILINE)[1:]
+    for step in steps:
+        has_run = re.search(r"^run:", step, re.MULTILINE)
+        has_wd = re.search(r"^working-directory:", step, re.MULTILINE)
+        if has_run and not has_wd:
+            name = re.search(r"name:\s*(.+)", step)
+            label = name.group(1).strip() if name else "unnamed step"
+            failures.append(
+                f"{rel}: commented e2e step {label!r} runs a command with no working-directory — "
+                f"it would execute from the repo root"
+            )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -472,6 +690,9 @@ CHECKS = [
     ("instruction templates match their reference", check_instruction_templates_have_parity),
     ("every agent has exactly one prompt source", check_agents_have_prompt_files),
     ("secret-file guard denies real secrets", check_secret_guard),
+    ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),
+    ("shipped CI installs from lockfiles", check_ci_template_uses_locked_installs),
+    ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
     (".opencode/.gitignore is not self-ignored", check_opencode_gitignore_not_self_ignored),
     ("dependabot targets dev, not the default branch", check_dependabot_targets_dev),
 ]
