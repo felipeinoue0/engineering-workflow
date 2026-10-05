@@ -9,10 +9,15 @@ engineering-workflow/
 ├── WORKFLOW_PROMPT.md      # Core workflow — copy into your project and run with OpenCode
 ├── AGENTS.md               # Reference agent configuration (demonstrates the pattern)
 ├── opencode.json           # Working OpenCode config with agents and permissions
+├── Makefile                # `make check` — validates this library
 ├── .opencode/              # Reference agent definitions and instructions
 ├── templates/              # Starter files for new projects
-└── .github/                # GitHub templates for this repo
+└── .github/                # GitHub config, incl. CI that runs `make check`
 ```
+
+Run `make check` to validate the library after changing anything here — it
+asserts the shipped configs parse, the templates still carry their placeholders,
+the reference files do not, and the secret-file guard still denies real secrets.
 
 ## How to Use
 
@@ -58,6 +63,7 @@ The workflow follows a structured approach:
 | `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
+| `Makefile.template` | `make check` target running every check in one command |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual) |
 | `.opencode/instructions/*.template` | Workflow and testing conventions |
@@ -77,13 +83,13 @@ template without filling these produces a valid-looking but silent no-op.
 | Placeholder | Appears in | Set to |
 |-------------|-----------|--------|
 | `<project-name>` | `PROJECT_CONTEXT.md.template` | Your project's name |
-| `<backend-directory>` | `ci.yml.template`, `dependabot.yml.template` | Backend path (e.g. `backend`) |
-| `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template` | Frontend path (e.g. `frontend`) |
+| `<backend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Backend path (e.g. `backend`) |
+| `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Frontend path (e.g. `frontend`) |
 | `<entry-point>` | `ci.yml.template` | Backend entry module (e.g. `main.py`) |
 | `<your-github-username>` | `CODEOWNERS.template`, issue/PR templates, `workflow.md.template` | GitHub handle for `ASSIGNEE` and code review |
 | `<install-command>` | `devcontainer.json.template` | Project dependency install command |
 | `<package-manager>` | `AGENTS.md.template` | `uv`, `poetry`, `npm`, etc. |
-| `<backend-test-command>`, `<frontend-test-command>`, `<backend-lint-command>`, `<frontend-lint-command>`, `<frontend-build-command>` | `testing.md.template` | Real commands from your project |
+| `<backend-test-command>`, `<frontend-test-command>`, `<backend-lint-command>`, `<frontend-lint-command>`, `<frontend-build-command>` | `testing.md.template`, `Makefile.template` | Real commands from your project |
 | `<run-dev-command>`, `<run-migrations>` | `AGENTS.md.template` | Commands for local development |
 | `<env-file-path>` | `AGENTS.md.template` | Path to your env file (never its contents) |
 

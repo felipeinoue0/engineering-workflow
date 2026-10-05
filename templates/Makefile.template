@@ -1,0 +1,38 @@
+# <project-name> — developer entry points.
+#
+# `check` is the gate: run it before pushing a feature branch, and let CI run it
+# on every PR. Keep it as the single command agents are told to run, so there
+# is one definition of "passing" rather than several drifting ones.
+#
+# Substitute the commands below for your project. Keep them as one target
+# rather than several: agents follow whatever `make check` runs, so a check
+# missing from it is a check nobody performs.
+
+.PHONY: help check <backend-test-command> <frontend-lint-command> <frontend-build-command> clean
+
+help:  ## Show available targets
+	@echo "Targets:"
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+
+check: ## Run every check: backend tests, frontend lint and build
+	@echo "==> backend tests"
+	@cd <backend-directory> && <backend-test-command>
+	@echo "==> frontend lint"
+	@cd <frontend-directory> && <frontend-lint-command>
+	@echo "==> frontend build"
+	@cd <frontend-directory> && <frontend-build-command>
+	@echo "all checks passed"
+
+<backend-test-command>: ## Run backend tests only
+	@cd <backend-directory> && <backend-test-command>
+
+<frontend-lint-command>: ## Lint the frontend only
+	@cd <frontend-directory> && <frontend-lint-command>
+
+<frontend-build-command>: ## Build the frontend only
+	@cd <frontend-directory> && <frontend-build-command>
+
+clean: ## Remove build and cache artifacts
+	@echo "cleaning"
+	# Remove the artifacts your project actually generates — substitute here.

@@ -47,6 +47,9 @@ engineering-workflow/
 ├── WORKFLOW_PROMPT.md        # Core 6-phase methodology
 ├── README.md                 # Usage documentation
 ├── ROADMAP.md                # Milestone tracking
+├── Makefile                  # `make check` / `dev` / `clean`
+├── scripts/
+│   └── validate.py           # Template-library validation (stdlib only)
 ├── .opencode/                # Reference agent definitions and instructions
 │   ├── agents/
 │   │   ├── build.md          # Build agent definition
@@ -59,6 +62,7 @@ engineering-workflow/
 │   ├── AGENTS.md.template
 │   ├── PROJECT_CONTEXT.md.template
 │   ├── opencode.json.template
+│   ├── Makefile.template
 │   ├── .opencode/
 │   ├── .github/
 │   ├── .devcontainer/
@@ -67,26 +71,45 @@ engineering-workflow/
 └── .github/                  # GitHub config for THIS repo
     ├── CODEOWNERS
     ├── ISSUE_TEMPLATE/
-    └── pull_request_template.md
+    ├── pull_request_template.md
+    └── workflows/
+        └── validate.yml       # Runs `make check` on dev -> main PRs
 ```
 
 ## Development Commands
 
-This repo has no application code to build or test. The "product" is the templates and workflow documentation.
+This repo has no application code to build or test. The "product" is the templates and workflow documentation, so the only thing to validate is that the shipped files hold their shape.
 
-### Validate Template Consistency
+### Run All Checks
 
 ```bash
-# Check templates have placeholder markers
-grep -r "<" templates/ --include="*.template" | head -20
-
-# Check reference files do NOT have template placeholders
-grep -r "<describe\|<your-\|<framework\|<package-manager>" AGENTS.md opencode.json .opencode/ || echo "Clean"
+make check
 ```
 
-### Validate JSON Syntax
+Runs `scripts/validate.py`, which asserts:
+
+| Check | Asserts |
+|---|---|
+| JSON configs parse strictly | `opencode.json` and the template load under strict `json.load` — no comments, no trailing commas |
+| Reference files have no project placeholders | Root `AGENTS.md`, `opencode.json`, and `.opencode/agents/*.md` contain no project-specific `<placeholder>` a copying agent would try to resolve |
+| Templates keep their placeholders | Each parameterized template still carries its markers — catches a project path getting hardcoded into a copyable file |
+| Instruction templates match their reference | Every section in `.opencode/instructions/*.md` exists in its template counterpart — catches a rule being documented here but shipped nowhere |
+| Every agent has exactly one prompt source | Each agent in the config has a matching markdown file, and no `prompt` key in the JSON to drift against it |
+| Secret-file guard denies real secrets | Permission tables are resolved as OpenCode resolves them (last match wins, agent over global) against a corpus of leak commands, for every agent in both configs |
+| `.opencode/.gitignore` is not self-ignored | A guard that ignores itself is dropped on clone, silently un-shipping the rule |
+| Dependabot targets `dev` | Its default is the repo's *default* branch, which would put release PRs on `main` and bypass the integration branch |
+
+The last two are regression guards for footguns this repo has already shipped once. Standard library only, so CI needs no install step.
+
+### Ad-hoc Checks
+
+For a quick look without the full run:
 
 ```bash
+# List the placeholders each template still carries
+grep -roE "<[a-z][a-z0-9-]*>" templates/ | sort -u -t: -k3 | head -30
+
+# Confirm both configs are strict JSON
 python3 -c "import json; json.load(open('opencode.json'))"
 python3 -c "import json; json.load(open('templates/opencode.json.template'))"
 ```
@@ -122,7 +145,7 @@ The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
 - Never access `.env`, `.env.*`, `.envrc`, or any other environment/secret file without explicit permission.
 - Never open, read, print, summarize, quote, or send the contents of `.env`, `.env.*`, or any other environment/secret file. `.env.example` is the one exception: it holds placeholders and is safe to read.
 - Read `.env.example` with the **Read tool**, not with `cat`. Bash denies cover every `.env*` path on purpose — see the note below on why the example file is not carved out of them.
-- Never run commands that reveal environment values — `printenv`, `env`, `docker compose exec <app> env`, and the rest. `docker compose config` looks like harmless inspection but renders the *interpolated* values, keys included, so it is on the deny list for the same reason.
+- Never run commands that reveal environment values — `printenv`, `env`, and `docker compose exec SERVICE env` (or `docker compose run SERVICE env`). `docker compose config` looks like harmless inspection but renders the *interpolated* values, keys included, so it is on the deny list for the same reason.
 - Never display, repeat, log, store, or include secret values in responses, code changes, or commits.
 - To confirm a variable is set, check for presence, never print it: run `test -n "$VAR" && echo set` in the shell that would consume it, substituting the variable's real name.
 
@@ -222,7 +245,9 @@ these three. `backend`, `frontend`, and `visual` ship as templates under
 All workflow rules that agents must follow are documented in this file. This repo demonstrates the pattern that other projects should adopt:
 
 - branch strategy and naming conventions;
+- CI strategy — `.github/workflows/validate.yml` runs on release PRs (`dev` → `main`) and manual dispatch, not on feature-branch PRs, which are gated by local `make check`;
 - milestone and issue conventions;
+- development commands — `make check`, `make dev`, `make clean` (see Development Commands);
 - template/reference file separation;
 - environment and secret-file rules;
 - any project-specific constraints or permissions.

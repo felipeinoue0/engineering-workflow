@@ -1,0 +1,46 @@
+name: Validate templates
+
+# This repo has no application code, so there are no tests to run. What can
+# break is the *shape* of the shipped files: a broken JSON config, a project
+# placeholder leaking into a reference file, a template that lost its
+# placeholders, an agent whose prompt file went missing. `make check` asserts
+# all of that, and this workflow is what makes it a gate rather than a habit.
+#
+# Scope: release PRs only (dev -> main), plus manual runs. Per the two-tier
+# branch model in AGENTS.md, feature-branch PRs are gated by local `make check`
+# at step 4 of the iteration workflow. Running here rather than on every PR
+# keeps feature iteration fast without giving up the release gate.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: make check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # No install step on purpose: scripts/validate.py is standard library
+      # only, so there is nothing to resolve and nothing to cache. Adding a
+      # requirements file here would mean the validator's own dependencies
+      # could break the release gate.
+      - name: Validate
+        run: make check

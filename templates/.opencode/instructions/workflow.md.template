@@ -13,6 +13,20 @@ the issue and PR assigned, labeled, linked, and commented at each milestone.
 - **Comments**: post at every milestone (see "Comment milestones" below)
 - **Linking**: every PR references its issue (`Closes #N`), and branch names include the issue number
 
+### Linking conventions (mandatory)
+
+Every change must be traceable end-to-end:
+
+| From | To | How |
+|------|-----|-----|
+| Branch | Issue | Branch name includes issue number: `feat/42-skill-timeout` |
+| PR | Issue | `Closes #<issue-number>` in PR body |
+| PR | Milestone | `gh pr edit <pr-number> --milestone "<milestone-name>"` |
+| Issue | Milestone | `gh issue edit <issue-number> --milestone "<milestone-name>"` |
+| Commit | Issue | Conventional commit with issue context |
+
+No orphaned branches, PRs, or issues. Every piece of work is linked.
+
 ### Label mapping (commit type → GitHub label)
 
 | Commit type | GitHub label |

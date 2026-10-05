@@ -81,6 +81,17 @@ docker compose down          # Stop all services
 docker compose logs -f       # View logs
 ```
 
+### Run All Checks
+
+```bash
+make check
+```
+
+`Makefile.template` ships a `check` target that runs the backend tests plus the
+frontend lint and build. Prefer it over listing the commands separately: agents
+follow whatever `check` runs, so a check missing from it is a check nobody
+performs. Add every new check to that one target.
+
 ## Runtime Environment
 
 The AI agent (opencode) runs **inside a Dev Container**, not on a bare machine.
