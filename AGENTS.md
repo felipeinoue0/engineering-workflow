@@ -94,12 +94,17 @@ Runs `scripts/validate.py`, which asserts:
 | Reference files have no project placeholders | Root `AGENTS.md`, `opencode.json`, and `.opencode/agents/*.md` contain no project-specific `<placeholder>` a copying agent would try to resolve |
 | Templates keep their placeholders | Each parameterized template still carries its markers — catches a project path getting hardcoded into a copyable file |
 | Instruction templates match their reference | Every section in `.opencode/instructions/*.md` exists in its template counterpart — catches a rule being documented here but shipped nowhere |
+| Instruction templates keep their content | Each shared section ships at least 90% of the reference's substantive lines — catches a heading present in both files but gutted to a stub in the template |
 | Every agent has exactly one prompt source | Each agent in the config has a matching markdown file, and no `prompt` key in the JSON to drift against it |
 | Secret-file guard denies real secrets | Permission tables are resolved as OpenCode resolves them (last match wins, agent over global) against a corpus of leak commands, for every agent in both configs |
+| Shipped CI paths match its working directories | A `paths:` filter naming a directory no job builds is a *valid* workflow that never triggers — CI that never runs looks fine, so there is no failure to notice |
+| Shipped CI installs from lockfiles | `npm ci` and `uv sync --locked`, not the unlocked forms that rewrite the lockfile on a runner and pass against a dependency set nobody reviewed |
+| Shipped CI optional blocks are valid | The commented-out `services:` and e2e job still parse when uncommented, and keep their health checks — nobody executes commented lines, so they rot unnoticed |
 | `.opencode/.gitignore` is not self-ignored | A guard that ignores itself is dropped on clone, silently un-shipping the rule |
-| Dependabot targets `dev` | Its default is the repo's *default* branch, which would put release PRs on `main` and bypass the integration branch |
+| Dependabot targets `dev`, not the default branch | Its default is the repo's *default* branch, which would put release PRs on `main` and bypass the integration branch |
+| This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
-The last two are regression guards for footguns this repo has already shipped once. Standard library only, so CI needs no install step.
+The last three are regression guards for footguns this repo has already shipped once. The last one guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
 
 ### Ad-hoc Checks
 

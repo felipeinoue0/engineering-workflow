@@ -131,6 +131,63 @@ PLACEHOLDER_RE = re.compile(r"<[a-z][a-z0-9-]*>")
 # real structural difference rather than a retitled heading.
 HEADING_RE = re.compile(r"^#{1,3} .+$")
 
+# A line that opens or closes a fenced code block.
+FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+
+
+def structural_lines(path: Path) -> list[str]:
+    """Lines outside fenced code blocks.
+
+    A fenced block's contents are literal, not document structure. `testing.md`
+    ships shell comments inside a fence --
+
+        ```bash
+        # Backend (when applicable)
+        <backend-lint-command>
+        ```
+
+    -- and `HEADING_RE` happily matched `# Backend (when applicable)` as an H1.
+    The parity check only passed because the reference and the template happened
+    to contain the same comments; add one comment to a single file and it reports
+    a phantom missing section.
+
+    Only fences are stripped. A bare `# ...` line *outside* a fence is a heading
+    by CommonMark, so filtering those out would discard the very headings these
+    checks compare. That mistake was made here once: stripping `#` lines made
+    both the parity and content checks find zero sections and pass vacuously.
+    `_require_sections` now fails loudly instead.
+    """
+    out: list[str] = []
+    in_fence = False
+    for line in path.read_text().splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        out.append(line)
+    return out
+
+
+def headings_in(path: Path) -> list[str]:
+    """Headings of a document, ignoring fenced code blocks."""
+    return [h for h in (line.strip() for line in structural_lines(path)) if HEADING_RE.match(h)]
+
+
+def _require_sections(path: Path, found: int) -> list[str]:
+    """A document that yields no sections means the parsing broke, not that it is fine.
+
+    Without this, any regression in sectioning makes the comparison vacuously
+    true: zero sections on both sides always match. A check that cannot fail is
+    worse than no check, because it is reported as passing.
+    """
+    if found:
+        return []
+    return [
+        f"{path.relative_to(ROOT)}: found 0 sections -- section parsing is broken, "
+        f"so this check would pass on anything. Fix the parser, do not relax the check."
+    ]
+
 # Agent config -> the directory holding that agent's prompt file.
 AGENT_CONFIGS = {
     "opencode.json": ".opencode/agents",
@@ -288,8 +345,12 @@ def check_instruction_templates_have_parity() -> list[str]:
             failures.append(f"{template_rel}: missing counterpart for {reference_rel}")
             continue
 
-        ref_headings = [h for h in map(str.strip, reference.read_text().splitlines()) if HEADING_RE.match(h)]
-        tpl_headings = [h for h in map(str.strip, template.read_text().splitlines()) if HEADING_RE.match(h)]
+        ref_headings = headings_in(reference)
+        tpl_headings = headings_in(template)
+        failures.extend(_require_sections(reference, len(ref_headings)))
+        failures.extend(_require_sections(template, len(tpl_headings)))
+        if not ref_headings or not tpl_headings:
+            continue
         tpl_set = set(tpl_headings)
 
         for heading in ref_headings:
@@ -299,6 +360,151 @@ def check_instruction_templates_have_parity() -> list[str]:
         for heading in tpl_headings:
             if heading not in ref_set:
                 failures.append(f"{template_rel}: has section {heading!r} that {reference_rel} does not")
+    return failures
+
+
+def _substantive_lines_by_section(path: Path) -> dict[str, int]:
+    """Count non-blank, non-comment lines under each heading.
+
+    Blank lines and comment lines are excluded so that reformatting or adding
+    explanation cannot disguise a section that was gutted. Comments are excluded
+    because a section's *prose* is what ships to a copied project; a template
+    padded with comments would pass a raw line count while doing nothing.
+    """
+    counts: dict[str, int] = {}
+    current: str | None = None
+    for line in structural_lines(path):
+        if HEADING_RE.match(line.strip()):
+            current = line.strip()
+            counts.setdefault(current, 0)
+            continue
+        if current is None:
+            continue
+        if not line.strip():
+            continue
+        counts[current] += 1
+    return counts
+
+
+# A section may be shorter in the template if the template is more concise, but a
+# large drop means content was dropped rather than reworded. 90% leaves headroom
+# for legitimate tightening while catching a stub (see #29 for measurements).
+CONTENT_PARITY_FLOOR = 0.90
+
+
+def check_instruction_templates_keep_content() -> list[str]:
+    """A shared heading must ship comparable content, not just the heading.
+
+    `check_instruction_templates_have_parity` compares headings only, so it
+    cannot tell a fully documented section from a one-line stub sharing the same
+    heading. That gap is not hypothetical: in #28 a substantive workflow rule was
+    added to the reference and the parity check passed identically whether or
+    not it had been ported to the template.
+
+    Deliberately NOT applied to `AGENTS.md` / `templates/AGENTS.md.template`.
+    Those two describe *different repositories* — root documents this template
+    library's layout and validator, the template documents a consuming project's
+    layout and test commands. Measured section sizes at the time of writing:
+
+        ## Project Structure        36 -> 4    (11%)
+        ## Development Commands       1 -> 0    (0%)
+        ### Run All Checks           15 -> 7    (47%)
+
+    A blanket ratio check would fire on exactly the sections that *should*
+    differ, which trains people to ignore the check. The instruction files are
+    the genuine reference/template pair: the same workflow, differing only in
+    placeholder substitutions.
+    """
+    failures = []
+    for reference_rel, template_rel in INSTRUCTION_PAIRS.items():
+        reference = ROOT / reference_rel
+        template = ROOT / template_rel
+        if not reference.exists() or not template.exists():
+            continue  # existence is the parity check's job
+
+        ref_counts = _substantive_lines_by_section(reference)
+        tpl_counts = _substantive_lines_by_section(template)
+        failures.extend(_require_sections(reference, len(ref_counts)))
+        failures.extend(_require_sections(template, len(tpl_counts)))
+        if not ref_counts or not tpl_counts:
+            continue
+
+        for heading, ref_lines in ref_counts.items():
+            if ref_lines == 0:
+                continue
+            tpl_lines = tpl_counts.get(heading)
+            if tpl_lines is None:
+                continue  # missing heading is the parity check's job
+            if tpl_lines < ref_lines * CONTENT_PARITY_FLOOR:
+                failures.append(
+                    f"{template_rel}: section {heading!r} has {tpl_lines} substantive "
+                    f"lines vs {ref_lines} in {reference_rel} "
+                    f"({tpl_lines / ref_lines:.0%}, floor {CONTENT_PARITY_FLOOR:.0%}) — "
+                    f"ships a stub where the reference documents the rule"
+                )
+    return failures
+
+
+def _norm_label(label: str) -> str:
+    """Normalise a check label for comparison: case, backticks, punctuation.
+
+    `AGENTS.md` writes ``.opencode/.gitignore`` is not self-ignored` while the
+    validator's CHECKS list holds the raw name; both must compare equal.
+    """
+    lowered = label.lower().replace("`", "")
+    return re.sub(r"[^a-z0-9]+", " ", lowered).strip()
+
+
+def check_agents_md_documents_every_check() -> list[str]:
+    """The table explaining the validator must list every check the validator runs.
+
+    `AGENTS.md` promises a table of what `make check` asserts. It was written in
+    #23 with 8 rows; #25 added three checks and left the table at 8. For three
+    commits the file that exists to explain the validator did not describe the
+    validator, and nothing noticed.
+
+    A one-time edit fixes today's staleness and leaves tomorrow's just as
+    likely. The defect is that the documentation could drift unchecked, so the
+    fix is the check.
+    """
+    agents_md = ROOT / "AGENTS.md"
+    if not agents_md.exists():
+        return ["AGENTS.md: missing"]
+
+    rows: list[str] = []
+    in_table = False
+    for line in agents_md.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("| Check |"):
+            in_table = True
+            continue
+        if not in_table:
+            continue
+        if not stripped.startswith("|"):
+            break  # left the table
+        if set(stripped) <= set("|-: "):
+            continue  # separator row
+        cell = stripped.split("|")[1].strip()
+        if cell:
+            rows.append(cell)
+
+    if not rows:
+        return ["AGENTS.md: no `| Check |` table found — the documented check list is unreadable"]
+
+    documented = {_norm_label(r) for r in rows}
+    implemented = {_norm_label(name) for name, _ in CHECKS}
+
+    failures = []
+    for missing in sorted(implemented - documented):
+        failures.append(
+            f"AGENTS.md: check table does not document {missing!r} — "
+            f"`make check` runs it, but the table that explains it omits it"
+        )
+    for extra in sorted(documented - implemented):
+        failures.append(
+            f"AGENTS.md: check table documents {extra!r}, which the validator does not run — "
+            f"a check was renamed or removed without updating the table"
+        )
     return failures
 
 
@@ -688,6 +894,7 @@ CHECKS = [
     ("reference files have no project placeholders", check_reference_files_are_clean),
     ("templates keep their placeholders", check_templates_keep_placeholders),
     ("instruction templates match their reference", check_instruction_templates_have_parity),
+    ("instruction templates keep their content", check_instruction_templates_keep_content),
     ("every agent has exactly one prompt source", check_agents_have_prompt_files),
     ("secret-file guard denies real secrets", check_secret_guard),
     ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),
@@ -695,6 +902,7 @@ CHECKS = [
     ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
     (".opencode/.gitignore is not self-ignored", check_opencode_gitignore_not_self_ignored),
     ("dependabot targets dev, not the default branch", check_dependabot_targets_dev),
+    ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 
 
