@@ -4,8 +4,14 @@
 
 - Tests are mandatory for new features and bug fixes
 - Write tests before or alongside implementation
-- Mock external services — never call real APIs in tests
+- Mock external services when possible — never call third-party production APIs in tests
 - Aim for critical path coverage, not 100% line coverage
+
+### Prerequisites / Services
+
+- If integration tests require external services (e.g., Postgres, Redis, message queues), start them before running the full suite (e.g., `docker compose up -d`).
+- If services are optional for unit tests, document which commands run unit-only vs. integration suites in your project's `AGENTS.md`/`Makefile`.
+- Prefer running unit tests in isolation; keep integration tests opt-in or clearly labeled.
 
 ### Backend (when applicable)
 
