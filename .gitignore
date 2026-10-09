@@ -21,3 +21,5 @@ node_modules/
 # OpenCode session memory — agent-local state, never committed.
 .opencode/memory/
 .opencode/progress.md
+__pycache__/
+*.pyc

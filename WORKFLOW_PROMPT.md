@@ -60,6 +60,7 @@ If `PROJECT_CONTEXT.md` exists in the project root:
 | "Architecture" | "Core Architecture" |
 | "Directory Layout" | "Project Structure" |
 | "Key Commands" | "Development Commands" |
+| "Topology" | "Development Commands" (component list) |
 | "Notes" | "Key Conventions" |
 
 3. Do not ask the user to re-provide information already in `PROJECT_CONTEXT.md`
@@ -107,7 +108,7 @@ Project-specific configuration may include:
 
 Keep project-specific values separate from this reusable workflow.
 
-When using templates, adapt placeholders to actual project values. Replace `<backend-dir>`, `<package-manager>`, `<linter>`, and similar placeholders with actual values. Do not leave unreplaced placeholders in final files.
+When using templates, adapt placeholders to actual project values. Replace `<backend-directory>`, `<package-manager>`, `<linter name>`, and similar placeholders with actual values. Do not leave unreplaced placeholders in final files.
 
 When creating issues, assign to a milestone before work begins. Use `gh issue edit <number> --milestone "<name>"`. Track progress on the GitHub Milestones page.
 

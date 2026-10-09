@@ -66,17 +66,23 @@ The workflow follows a structured approach:
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
 | `Dockerfile.template` | Dev image definition for projects that want a containerized dev environment |
 | `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, infra services commented out |
-| `scripts/resolve-gh-token.sh` | Resolves `GH_TOKEN` or `GITHUB_TOKEN` for the container without echoing values |
+| `scripts/resolve-gh-token.sh.template` | Standalone helper (not wired by Dockerfile/compose templates) to resolve `GH_TOKEN`/`GITHUB_TOKEN` without echoing values |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual, tester) |
 | `.opencode/instructions/*.template` | Workflow, testing, and memory conventions |
 | `.opencode/skills/*.template` | Skills (github-workflow command cookbook) |
-| `.github/workflows/ci.yml.template` | CI pipeline with label-gating |
+| `.github/workflows/ci.yml.template` | Release-only CI (dev → main) |
+| `.github/workflows/ci.node.yml.template` | Node component CI (release-only) |
+| `.github/workflows/ci.python.yml.template` | Python component CI (release-only) |
+| `.github/workflows/ci.flutter.yml.template` | Flutter component CI (release-only) |
+| `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
 | `.github/pull_request_template.md.template` | PR template |
 | `.gitignore.template` | Comprehensive gitignore |
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
+| `archetypes/*` | Starter folder archetypes (web-full, api-only, minimal) |
+| `components/makefile.component-*` | Per-component Makefile stubs |
 
 ## Placeholders
 
@@ -103,7 +109,7 @@ template without filling these produces a valid-looking but silent no-op.
 Verify nothing is left before committing:
 
 ```bash
-grep -rn '<[a-z-]*-[a-z-]*>' templates/ | grep -v '\.template:.*#'
+grep -rn '<[a-z][a-z0-9-]*>' templates/ 2>/dev/null | grep -v node_modules | grep -v '\.template:.*#'
 ```
 
 ### Copying templates

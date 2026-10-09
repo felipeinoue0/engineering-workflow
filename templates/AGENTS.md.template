@@ -87,10 +87,11 @@ docker compose logs -f       # View logs
 make check
 ```
 
-`Makefile.template` ships a `check` target that runs the backend tests plus the
-frontend lint and build. Prefer it over listing the commands separately: agents
-follow whatever `check` runs, so a check missing from it is a check nobody
-performs. Add every new check to that one target.
+`Makefile.template` ships a `check` target that delegates to each component's
+Makefile (via `check-local` fallback). Prefer it over listing commands separately:
+agents follow whatever `check` runs, so a check missing from it is a check nobody
+performs. Add every new check to the relevant component's `Makefile` or the
+top-level orchestration.
 
 ## Runtime Environment
 

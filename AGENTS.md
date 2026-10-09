@@ -71,10 +71,12 @@ engineering-workflow/
 │   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
 │   │   ├── instructions/     # workflow, testing, memory
 │   │   └── skills/           # github-workflow
-│   ├── .github/
+│   ├── .github/              # workflows (4 variants), CODEOWNERS, ISSUE_TEMPLATE, PR template
+│   ├── archetypes/           # starter folder templates (web-full, api-only, minimal)
+│   ├── components/           # per-component Makefile templates
 │   ├── Dockerfile.template
 │   ├── docker-compose.yml.template
-│   ├── scripts/
+│   ├── scripts/              # resolve-gh-token.sh.template
 │   ├── .gitignore.template
 │   └── dependabot.yml.template
 └── .github/                  # GitHub config for THIS repo

@@ -64,7 +64,7 @@ the workflow itself follows the dev→main pattern it teaches.
 ### F — v1.0 Release Polish
 | Issue | Title | Branch | PR |
 |-------|-------|--------|----|
-| #44 | Harvest `ai-document-platform` workflow patterns into templates | `feat/44-harvest-ai-document-platform` | #45 |
+| #44 | Harvest `ai-document-platform` workflow patterns into templates | `feat/44-harvest-ai-document-platform` | #45 ✅ |
 | — | Final template consistency check | `chore/21-final-consistency-check` | — |
 | — | Release v1.0: tag, docs, changelog | `chore/22-release-v1.0` | — |
 

@@ -86,7 +86,8 @@ clipped text, an overflowing container, a contrast failure, a dark theme that
 only works in light.
 
 Looking is a real step, but the main agent may have no image input at all, so
-delegate it to the **`visual` subagent**. The rule is: **the main agent
+if your project defines a **`visual` subagent** (as in the templates), delegate it
+to that agent. (This reference repo does not define a `visual` subagent.) The rule is: **the main agent
 captures, the `visual` subagent looks, the main agent acts on the findings.**
 Never report a visual conclusion the `visual` subagent has not actually
 returned; if a review fails or is rate-limited, say the state is unverified and
