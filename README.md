@@ -68,8 +68,9 @@ The workflow follows a structured approach:
 | `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, infra services commented out |
 | `scripts/resolve-gh-token.sh` | Resolves `GH_TOKEN` or `GITHUB_TOKEN` for the container without echoing values |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
-| `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual) |
-| `.opencode/instructions/*.template` | Workflow and testing conventions |
+| `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual, tester) |
+| `.opencode/instructions/*.template` | Workflow, testing, and memory conventions |
+| `.opencode/skills/*.template` | Skills (github-workflow command cookbook) |
 | `.github/workflows/ci.yml.template` | CI pipeline with label-gating |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |

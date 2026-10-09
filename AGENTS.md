@@ -55,15 +55,22 @@ engineering-workflow/
 │   │   ├── build.md          # Build agent definition
 │   │   ├── plan.md           # Plan agent definition
 │   │   └── reviewer.md       # Reviewer agent definition
-│   └── instructions/
-│       ├── workflow.md        # Standard iteration workflow
-│       └── testing.md         # Testing requirements
+│   ├── instructions/
+│   │   ├── workflow.md        # Standard iteration workflow
+│   │   ├── testing.md         # Testing requirements (incl. visual checks)
+│   │   └── memory.md          # 3-tier session memory rules
+│   └── skills/
+│       └── github-workflow/
+│           └── SKILL.md       # Git/issue/PR command cookbook
 ├── templates/                # Generic copyable templates (with placeholders)
 │   ├── AGENTS.md.template
 │   ├── PROJECT_CONTEXT.md.template
 │   ├── opencode.json.template
 │   ├── Makefile.template
 │   ├── .opencode/
+│   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
+│   │   ├── instructions/     # workflow, testing, memory
+│   │   └── skills/           # github-workflow
 │   ├── .github/
 │   ├── Dockerfile.template
 │   ├── docker-compose.yml.template
@@ -112,10 +119,14 @@ Runs `scripts/validate.py`, which asserts:
 | no literal GitHub token value ships | No template contains a 30+ character token assigned to `GH_TOKEN`/`GITHUB_TOKEN` — a pasted real token would authenticate from the image into every project that copies the template, and the check is the only thing standing between that typo and a published secret |
 | documented models are assigned | Every model id named in `AGENTS.md` prose is assigned to an agent in the paired `opencode.json` — prose documents an id that no config assigns, and it fails at spawn rather than at config load, so it surfaces as an agent that will not start |
 | reference and template agree on models | Root and template configs assign the same model to every agent they both define — the template is what consumers copy, and it is the one mirrored fact with nothing comparing it |
-| plan-first rule reaches every writing agent | `## Plan first` is present in the `build` and `visual` prompts, in both tiers — `plan.md` forbidding `build` enforces the split in one direction only. Presence is checkable, behaviour is not, so this guards the prompt text and nothing more |
+| plan-first rule reaches every writing agent | `## Plan first` is present in the `build`, `visual`, and `tester` prompts, in both tiers — `plan.md` forbidding `build` enforces the split in one direction only. Presence is checkable, behaviour is not, so this guards the prompt text and nothing more |
+| release merge never deletes the integration branch | A `dev` → `main` merge must not pass `--delete-branch` (its head is `dev` itself), must merge `main` back into `dev`, and must confirm `dev` survived — the habit deletes the integration branch and breaks everything that targets it |
+| CI verification claims document that skipped is not passed | `AGENTS.md`, its template, and every workflow template state that a gated-out or never-triggered run is not a pass — a run that executed nothing still reads as green |
+| every skill ships in both tiers | Every skill under `.opencode/skills/` has a `.template` counterpart, and vice versa — catches a skill advertised in `AGENTS.md` but never shipped to a copied project |
+| memory directory is gitignored in both tiers | `.opencode/memory/` is listed in `.gitignore` and `templates/.gitignore.template` — an unignored memory dir commits per-machine session notes |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
-The last six are regression guards for footguns this repo has already shipped once. The last one guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
+Every check here guards a failure mode that is otherwise silent — a rule that looks shipped but is not, a run that looks green but executed nothing. The last row guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
 
 ### Ad-hoc Checks
 
@@ -239,24 +250,27 @@ Each agent's instructions live in exactly one place: the body of
 sources for one agent drift apart, and nothing states which one wins.
 
 This repo is a template library with no application code, so it configures only
-these three. `backend`, `frontend`, and `visual` ship as templates under
+these three. `backend`, `frontend`, `visual`, and `tester` ship as templates under
 `templates/` for consuming projects that do have a backend and frontend.
 
 ### Skills
 
 - Load relevant skills when working on specific domains (e.g., template design, GitHub workflow, OpenCode configuration)
+- `github-workflow` ships in both tiers — `.opencode/skills/github-workflow/SKILL.md` is this repo's copy, `templates/.opencode/skills/github-workflow/SKILL.md.template` is the copyable one. It is the command cookbook; `workflow.md` remains the policy authority.
 
-### Session Memory (progress file)
+### Session Memory (3-tier)
 
-- At the START of every new chat: read `.opencode/progress.md` (if it exists) and
-  resume from its "Next action" — this is how long-running work survives between
-  sessions. If the file references an issue/branch/PR, continue that work unless
-  the user says otherwise.
-- During work: update the file after each milestone (issue created, branch
-  renamed, code done, tests run, PR opened, merged).
-- Keep it small: prune completed detail to one line; cap at ~80–100 lines;
-  never store secrets/tokens/credentials; it is gitignored and must never be
-  committed.
+- At the START of every new chat: read `.opencode/memory/global.md` then
+  `.opencode/memory/current.md` and resume from "Next action" — this is how
+  long-running work survives between sessions. If the state references an
+  issue/branch/PR, continue that work unless the user says otherwise.
+- At meaningful milestones (issue created, branch renamed, code done, tests
+  run, PR opened, merged) update `global.md`; update `current.md` after each
+  step and at session end rotate the oldest archive out so only 3 remain.
+- Keep sizes bounded: `global.md` ≤ ~200 lines, `current.md` ≤ ~100 lines,
+  archive files ≤ ~50 lines each; never store secrets/tokens/credentials.
+- The whole `.opencode/memory/` directory is gitignored and must never be
+  committed. Full rules: `.opencode/instructions/memory.md`.
 
 ### Rules for Agents
 
@@ -269,3 +283,18 @@ All workflow rules that agents must follow are documented in this file. This rep
 - template/reference file separation;
 - environment and secret-file rules;
 - any project-specific constraints or permissions.
+
+### CI triggers (read this before claiming a change is verified)
+
+CI here runs on release PRs (`dev` → `main`) and manual dispatch — never on a
+feature-branch push. Two things can make a run verify nothing:
+
+- a `paths:` filter that the change does not touch means the workflow does not
+  trigger at all; and
+- a job gated behind a label or `if:` condition comes back `skipped`, not
+  `passed`.
+
+**Skipped is not passed.** A triggered run whose jobs were all gated out, or a
+run that never happened, is not coverage. Do not describe a change as "CI
+passed" unless a run actually executed the job that covers it; if it did not,
+say the change is unverified and test it locally.

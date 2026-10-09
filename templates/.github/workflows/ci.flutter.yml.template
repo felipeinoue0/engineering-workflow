@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [dev, main]
     paths:
+      # A paths filter that never matches means this workflow does not trigger
+      # at all -- a silent no-op. Skipped is not passed: test locally too.
       - '<component-directory>/**'
   push:
     branches: [dev]

@@ -20,7 +20,11 @@ on:
     paths:
       # Keep these in sync with the working-directory values below. A hardcoded
       # path here that the working-directory does not use makes the workflow
-      # valid but never triggered -- a silent no-op CI.
+      # valid but never triggered -- a silent no-op CI. A `paths:` filter means
+      # a change touching nothing listed does not trigger CI at all, and a
+      # triggered run whose jobs are all gated out reports `skipped`, not
+      # `passed`. Skipped is not passed: neither outcome verifies a change, so
+      # test locally before relying on CI.
       - "<backend-directory>/**"
       - "<frontend-directory>/**"
       - ".github/workflows/**"

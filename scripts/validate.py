@@ -129,8 +129,10 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
     "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
     "templates/.opencode/agents/frontend.md.template": ["<frontend-directory>"],
+    "templates/.opencode/agents/tester.md.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.opencode/instructions/testing.md.template": ["<backend-test-command>", "<frontend-test-command>"],
     "templates/.opencode/instructions/workflow.md.template": ["<your-github-username>", "<issue-number>"],
+    "templates/.opencode/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
     "templates/.github/workflows/ci.node.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.flutter.yml.template": ["<component-directory>"],
@@ -148,6 +150,7 @@ GENERIC_TEMPLATES = {
     "templates/.opencode/agents/plan.md.template",
     "templates/.opencode/agents/reviewer.md.template",
     "templates/.opencode/agents/visual.md.template",
+    "templates/.opencode/instructions/memory.md.template",
 }
 
 # A placeholder in a reference file: <lowercase-hyphenated>. Deliberately does
@@ -228,6 +231,8 @@ AGENT_CONFIGS = {
 INSTRUCTION_PAIRS = {
     ".opencode/instructions/workflow.md": "templates/.opencode/instructions/workflow.md.template",
     ".opencode/instructions/testing.md": "templates/.opencode/instructions/testing.md.template",
+    ".opencode/instructions/memory.md": "templates/.opencode/instructions/memory.md.template",
+    ".opencode/skills/github-workflow/SKILL.md": "templates/.opencode/skills/github-workflow/SKILL.md.template",
 }
 
 # --------------------------------------------------------------------------
@@ -419,11 +424,12 @@ def _substantive_lines_by_section(path: Path) -> dict[str, int]:
 CONTENT_PARITY_FLOOR = 0.90
 
 # Agents whose output drives a change, and so are the ones that need a plan
-# before they start. `build` edits files; `visual` never edits but its verdict
-# is what a human acts on, so an unplanned pass produces findings nobody can
-# use. `plan` and `reviewer` are excluded: one produces the plan, the other
-# reviews what already exists.
-PLAN_FIRST_AGENTS = ("build", "visual")
+# before they start. `build` edits files; `tester` edits test files and its
+# result is what gates a merge; `visual` never edits but its verdict is what a
+# human acts on, so an unplanned pass produces findings nobody can use. `plan`
+# and `reviewer` are excluded: one produces the plan, the other reviews what
+# already exists.
+PLAN_FIRST_AGENTS = ("build", "visual", "tester")
 
 # A model id as written in a config or in prose: provider-qualified, and
 # specific enough that a prose mention can be checked against the config.
@@ -709,6 +715,48 @@ def check_secret_guard() -> list[str]:
                 if resolve(rules, target) != "allow":
                     verdict = resolve(rules, target)
                     failures.append(f"{config_rel}: permission.{namespace} resolves {verdict!r} for {target}, want 'allow'")
+
+        # An agent that narrows `edit` to a set of globs must not re-open a
+        # secrets file. The agent map is merged over the top-level one, so an
+        # allow listed after the top-level deny *overrides* it — the same
+        # last-match-wins hazard the bash map has.
+        edit_top = top.get("edit", {})
+        for name, agent in config.get("agent", {}).items():
+            agent_edit = agent.get("permission", {}).get("edit")
+            if not isinstance(agent_edit, dict) or not agent_edit:
+                continue  # no agent-level edit rules; the top-level guard stands
+            rules = merged(edit_top, agent_edit)
+            for target in SECRET_PATHS:
+                if resolve(rules, target) == "allow":
+                    failures.append(
+                        f"{config_rel}: agent '{name}' edit allows secret {target!r} — "
+                        f"its globs override the top-level deny"
+                    )
+            for target in SAFE_READS:
+                if resolve(rules, target) != "allow":
+                    failures.append(
+                        f"{config_rel}: agent '{name}' edit resolves "
+                        f"{resolve(rules, target)!r} for {target}, want 'allow'"
+                    )
+            keys = list(rules)
+            for allow_pat, allow_val in agent_edit.items():
+                if allow_val != "allow":
+                    continue
+                for target in SECRET_PATHS:
+                    if not fnmatch.fnmatch(target, allow_pat):
+                        continue  # cannot reach a secrets file; nothing to defend
+                    later_deny = any(
+                        pat != allow_pat
+                        and val == "deny"
+                        and keys.index(pat) > keys.index(allow_pat)
+                        and fnmatch.fnmatch(target, pat)
+                        for pat, val in rules.items()
+                    )
+                    if not later_deny:
+                        failures.append(
+                            f"{config_rel}: agent '{name}': broad edit allow {allow_pat!r} "
+                            f"is the last match for {target!r} — nothing denies it afterwards"
+                        )
 
         bash_top = top.get("bash", {})
         agents = config.get("agent", {})
@@ -1213,6 +1261,118 @@ def check_plan_first_rule_reaches_writing_agents() -> list[str]:
     return failures
 
 
+def check_release_merge_preserves_dev() -> list[str]:
+    """A release merge must never delete `dev`, its own head branch.
+
+    `gh pr merge --delete-branch` on a release PR deletes the integration branch
+    from the remote — breaking anything that targets it (Dependabot with
+    `target-branch: dev`, any automation that fetches `origin/dev`, every future
+    PR's base). A squash merge also leaves `dev` and `main` diverged, so the next
+    release PR would re-list every file unless `main` is merged back first. The
+    guidance is only useful if it ships in the template too.
+    """
+    failures: list[str] = []
+    for rel in (
+        ".opencode/instructions/workflow.md",
+        "templates/.opencode/instructions/workflow.md.template",
+    ):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        text = path.read_text()
+        if "Never add `--delete-branch` to a release merge" not in text:
+            failures.append(
+                f"{rel}: no warning against `--delete-branch` on a release merge — "
+                f"the habit deletes the integration branch"
+            )
+        if "git merge origin/main" not in text:
+            failures.append(f"{rel}: no step merging main back into dev after the release")
+        if "git ls-remote --heads origin dev" not in text:
+            failures.append(f"{rel}: no check that the dev branch survived the release")
+    return failures
+
+
+def check_ci_claims_document_skipped() -> list[str]:
+    """Every shipped CI reference must say that a skipped run is not a pass.
+
+    A triggered run whose jobs were all gated out, or a `paths:` filter the
+    change never touches, verifies nothing yet reads as green. That trap is only
+    avoidable while the guidance is present, so it is stated in `AGENTS.md` and
+    its template and echoed in each workflow template a consumer copies.
+    """
+    failures: list[str] = []
+    targets = [
+        "AGENTS.md",
+        "templates/AGENTS.md.template",
+        "templates/.github/workflows/ci.yml.template",
+        "templates/.github/workflows/ci.node.yml.template",
+        "templates/.github/workflows/ci.python.yml.template",
+        "templates/.github/workflows/ci.flutter.yml.template",
+        "templates/.github/workflows/ci.mixed.yml.template",
+    ]
+    for rel in targets:
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        if "Skipped is not passed" not in path.read_text():
+            failures.append(
+                f"{rel}: does not state that a skipped run is not a passed run"
+            )
+    return failures
+
+
+def check_skills_ship_in_both_tiers() -> list[str]:
+    """A skill in one tier must have its counterpart in the other.
+
+    `AGENTS.md` names a `github-workflow` skill as available. The reference under
+    `.opencode/skills/` is this repo's working example; the `.template` is what a
+    consumer copies. Either alone is a defect: reference-only means the skill is
+    advertised but never shipped, template-only means a copyable file nothing
+    here validates. The reverse direction is checked too, so a stray template
+    cannot ship without a reference.
+    """
+    failures: list[str] = []
+    reference = {p.parent.name for p in ROOT.glob(".opencode/skills/*/SKILL.md")}
+    template = {p.parent.name for p in ROOT.glob("templates/.opencode/skills/*/SKILL.md.template")}
+    if not reference and not template:
+        return [
+            "no skills found under .opencode/skills/ or templates/.opencode/skills/ — "
+            "skill discovery is broken, so this check would pass on anything"
+        ]
+    for name in sorted(reference - template):
+        failures.append(
+            f".opencode/skills/{name}/SKILL.md: no template at "
+            f"templates/.opencode/skills/{name}/SKILL.md.template — the skill is "
+            f"advertised but never shipped to a copied project"
+        )
+    for name in sorted(template - reference):
+        failures.append(
+            f"templates/.opencode/skills/{name}/SKILL.md.template: no reference at "
+            f".opencode/skills/{name}/SKILL.md — a copyable skill nothing here validates"
+        )
+    return failures
+
+
+def check_memory_directory_is_gitignored() -> list[str]:
+    """`.opencode/memory/` is local-only and must be ignored in both tiers.
+
+    It holds per-machine session state with no place in version control. Root
+    forgetting the rule commits this repo's session notes; a template forgetting
+    it means every copied project commits its own. Guard both.
+    """
+    failures: list[str] = []
+    for rel in (".gitignore", "templates/.gitignore.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        if ".opencode/memory/" not in path.read_text():
+            failures.append(f"{rel}: does not ignore `.opencode/memory/`")
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1234,6 +1394,10 @@ CHECKS = [
     ("documented models are assigned", check_documented_models_are_assigned),
     ("reference and template agree on models", check_reference_and_template_agree_on_models),
     ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),
+    ("release merge never deletes the integration branch", check_release_merge_preserves_dev),
+    ("CI verification claims document that skipped is not passed", check_ci_claims_document_skipped),
+    ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
+    ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]

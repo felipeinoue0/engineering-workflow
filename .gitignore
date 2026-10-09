@@ -18,5 +18,6 @@ node_modules/
 !.env.example
 .envrc
 
-# OpenCode session memory — agent-local progress file, never committed.
+# OpenCode session memory — agent-local state, never committed.
+.opencode/memory/
 .opencode/progress.md
