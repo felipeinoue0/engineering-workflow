@@ -151,6 +151,18 @@ GENERIC_TEMPLATES = {
     "templates/.opencode/agents/reviewer.md.template",
     "templates/.opencode/agents/visual.md.template",
     "templates/.opencode/instructions/memory.md.template",
+    "templates/archetypes/api-only.md",
+    "templates/archetypes/cli.md",
+    "templates/archetypes/game-multiplayer-text.md",
+    "templates/archetypes/game-single-player.md",
+    "templates/archetypes/mobile.md",
+    "templates/archetypes/web-frontend-only.md",
+    "templates/archetypes/web-full.md",
+    "templates/components/makefile.component-flutter",
+    "templates/components/makefile.component-generic",
+    "templates/components/makefile.component-node",
+    "templates/components/makefile.component-python",
+    "templates/scripts/resolve-gh-token.sh",
 }
 
 # A placeholder in a reference file: <lowercase-hyphenated>. Deliberately does
