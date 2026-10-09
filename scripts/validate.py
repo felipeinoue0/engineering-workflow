@@ -66,9 +66,9 @@ def extract_active_yaml_block(text: str, marker: str) -> str:
 # adding it here.
 PROJECT_PLACEHOLDERS = {
     "<backend-directory>",
-    "<backend-dir>",
+    "<backend-directory>",
     "<frontend-directory>",
-    "<frontend-dir>",
+    "<frontend-directory>",
     "<env-file-path>",
     "<run-migrations>",
     "<run-dev-command>",
@@ -112,7 +112,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
         "<env-file-path>",
         "<run-migrations>",
     ],
-    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<backend-dir>", "<frontend-dir>"],
+    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<backend-directory>", "<frontend-directory>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",

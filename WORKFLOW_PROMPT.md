@@ -276,7 +276,7 @@ Each changelog entry must include:
 - whether it is mandatory or conditional.
 
 Use the following format:
-## Phase 5: Harvest improvements back to engineering-workflow
+## Harvest improvements back to engineering-workflow
 
 When a consumer project you just configured produces a reusable improvement to this workflow (a rule, a check, a script, or a guard that would have prevented the same mistake in any other project), open an issue in the `engineering-workflow` repository describing:
 
