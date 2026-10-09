@@ -277,6 +277,15 @@ Each changelog entry must include:
 - whether it is mandatory or conditional.
 
 Use the following format:
+
+CHANGELOG
+
+- YYYY-MM-DD
+  Problem: <what was observed>
+  Improvement: <what changed>
+  Reusable reason: <why this applies beyond one project>
+  Requirement: <mandatory or conditional>
+
 ## Harvest improvements back to engineering-workflow
 
 When a consumer project you just configured produces a reusable improvement to this workflow (a rule, a check, a script, or a guard that would have prevented the same mistake in any other project), open an issue in the `engineering-workflow` repository describing:
@@ -290,14 +299,6 @@ When a consumer project you just configured produces a reusable improvement to t
 Open the issue before closing out the consumer project's work, and if you actually port it, apply the change to `engineering-workflow` in the same spirit: apply to templates first, reference files second, then validate with `make check`. Improvements are not optional — if you notice a reusable fix, you are expected to capture it.
 
 Do not keep reusable improvements siloed in a single project.
-
-CHANGELOG
-
-- YYYY-MM-DD
-  Problem: <what was observed>
-  Improvement: <what changed>
-  Reusable reason: <why this applies beyond one project>
-  Requirement: <mandatory or conditional>
 
 ## Phase 6: Validate
 
