@@ -61,11 +61,11 @@ Frontend → Backend API → Database
 List the components that make up this project. This is the single source of
 truth for Makefile/CI/dependabot. Add as many components as needed (N backends,
 N frontends, CLI, services, mobile, AI). The "web-full" archetype keeps
-`<backend-dir>` and `<frontend-dir>` as written below.
+`<backend-directory>` and `<frontend-directory>` as written below.
 
 Components (example):
-- kind: backend, path: <backend-dir>, purpose: API and business logic
-- kind: frontend, path: <frontend-dir>, purpose: User interface
+- kind: backend, path: <backend-directory>, purpose: API and business logic
+- kind: frontend, path: <frontend-directory>, purpose: User interface
 
 ## Directory Layout
 
@@ -73,8 +73,8 @@ Derived from the topology above. For the web-full archetype, keep these two
 lines as is. Describe a different layout here if your topology differs.
 
 ```text
-<backend-dir>/    # API and business logic
-<frontend-dir>/   # User interface
+<backend-directory>/    # API and business logic
+<frontend-directory>/   # User interface
 ```
 
 ## Key Commands

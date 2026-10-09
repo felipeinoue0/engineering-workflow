@@ -112,7 +112,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
         "<env-file-path>",
         "<run-migrations>",
     ],
-    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<backend-dir>", "<frontend-dir>"],
+    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<backend-directory>", "<frontend-directory>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",

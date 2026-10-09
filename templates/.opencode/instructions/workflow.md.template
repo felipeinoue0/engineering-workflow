@@ -7,7 +7,7 @@ the issue and PR assigned, labeled, linked, and commented at each milestone.
 
 ### GitHub conventions (apply to every step)
 
-- **Assignee**: set `ASSIGNEE` in your project's `AGENTS.md` to your GitHub handle; the commands below use it
+- **Assignee**: set `ASSIGNEE` in your project's `AGENTS.md` to your GitHub handle; use `--assignee $ASSIGNEE` (or substitute that handle) in the GitHub CLI commands below
 - **Labels**: match the commit type (see table below)
 - **Milestones**: every issue must be assigned to a milestone (see "Milestone conventions" below)
 - **Comments**: post at every milestone (see "Comment milestones" below)

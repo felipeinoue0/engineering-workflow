@@ -60,6 +60,7 @@ If `PROJECT_CONTEXT.md` exists in the project root:
 | "Architecture" | "Core Architecture" |
 | "Directory Layout" | "Project Structure" |
 | "Key Commands" | "Development Commands" |
+| "Topology" | "Development Commands" (component list) |
 | "Notes" | "Key Conventions" |
 
 3. Do not ask the user to re-provide information already in `PROJECT_CONTEXT.md`
@@ -107,7 +108,7 @@ Project-specific configuration may include:
 
 Keep project-specific values separate from this reusable workflow.
 
-When using templates, adapt placeholders to actual project values. Replace `<backend-dir>`, `<package-manager>`, `<linter>`, and similar placeholders with actual values. Do not leave unreplaced placeholders in final files.
+When using templates, adapt placeholders to actual project values. Replace `<backend-directory>`, `<package-manager>`, `<linter name>`, and similar placeholders with actual values. Do not leave unreplaced placeholders in final files.
 
 When creating issues, assign to a milestone before work begins. Use `gh issue edit <number> --milestone "<name>"`. Track progress on the GitHub Milestones page.
 
@@ -276,7 +277,7 @@ Each changelog entry must include:
 - whether it is mandatory or conditional.
 
 Use the following format:
-## Phase 5: Harvest improvements back to engineering-workflow
+
 
 When a consumer project you just configured produces a reusable improvement to this workflow (a rule, a check, a script, or a guard that would have prevented the same mistake in any other project), open an issue in the `engineering-workflow` repository describing:
 
@@ -298,7 +299,7 @@ CHANGELOG
   Reusable reason: <why this applies beyond one project>
   Requirement: <mandatory or conditional>
 
-## Phase 6: Validate
+## Phase 7: Validate
 
 Before finishing:
 

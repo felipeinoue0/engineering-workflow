@@ -17,7 +17,7 @@ check: ## Run checks for all components
 	done
 
 check-local:
-	@if [ -f $(COMPONENT_DIR)/Makefile ]; then $(MAKE) -C $(COMPONENT_DIR) check; else echo "No Makefile in $(COMPONENT_DIR); skipping"; fi
+	@if [ -f $(COMPONENT_DIR)/Makefile ]; then $(MAKE) -C $(COMPONENT_DIR) check; else echo "ERROR: No Makefile in $(COMPONENT_DIR). Create one or remove it from COMPONENTS."; exit 1; fi
 
 clean: ## Remove build and cache artifacts
 	@echo "cleaning"
