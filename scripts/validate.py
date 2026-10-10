@@ -1149,6 +1149,48 @@ def check_compose_optional_blocks_are_valid() -> list[str]:
     return failures
 
 
+def check_dockerfile_args_in_scope() -> list[str]:
+    """A Dockerfile ARG must be declared where the instruction that uses it lives.
+
+    An ARG declared before the first FROM is in scope *only* for the FROM lines
+    themselves — every instruction after FROM expands it empty. The dev-sandbox
+    template shipped `ARG GH_CLI_VERSION` before FROM, so `${GH_CLI_VERSION}` in
+    the RUN step was nothing, the gh download URL became
+    `/download//gh__linux_amd64.tar.gz`, and the build 404'd at a step no static
+    lint or CI run executes (#57). `TARGETARCH` survived only because the RUN
+    falls back to `uname`; `GH_CLI_VERSION` had no fallback.
+
+    The fix is a one-line re-declaration after FROM, so this asserts that every
+    ARG named before the first FROM is named again after it — making the
+    empty-expansion footgun visible at `make check` time instead of at first
+    build on a docker-capable host.
+    """
+    failures: list[str] = []
+    rel = "templates/Dockerfile.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    lines = path.read_text().splitlines()
+    from_idx = next(
+        (i for i, line in enumerate(lines) if line.lstrip().upper().startswith("FROM ")),
+        None,
+    )
+    if from_idx is None:
+        return [f"{rel}: no FROM line — cannot determine where ARGs are in scope"]
+
+    before = "\n".join(lines[:from_idx])
+    after = "\n".join(lines[from_idx + 1:])
+    for match in re.finditer(r"^ARG\s+([A-Za-z_][A-Za-z0-9_]*)", before, re.M):
+        name = match.group(1)
+        if not re.search(rf"^ARG\s+{name}\b", after, re.M):
+            failures.append(
+                f"{rel}: ARG {name} is declared only before FROM — it expands empty "
+                f"in every instruction after FROM; re-declare it after FROM (with its default)"
+            )
+    return failures
+
+
 def check_no_literal_github_token_in_shipped_files() -> list[str]:
     failures: list[str] = []
     for root, _, files in os.walk("templates"):
@@ -1415,6 +1457,7 @@ CHECKS = [
     ("no devcontainer artifacts ship", check_no_devcontainer_artifacts),
     ("compose template forwards both GitHub tokens", check_compose_forwards_both_tokens),
     ("compose optional blocks are valid", check_compose_optional_blocks_are_valid),
+    ("Dockerfile build ARGs are in scope where they are used", check_dockerfile_args_in_scope),
     ("documented models are assigned", check_documented_models_are_assigned),
     ("reference and template agree on models", check_reference_and_template_agree_on_models),
     ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),

@@ -1,5 +1,4 @@
 # Dev sandbox compose file
-version: "3.9"
 
 name: <project-name>
 
