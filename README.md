@@ -81,9 +81,17 @@ The workflow follows a structured approach:
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
+| `WORKFLOW_PROMPT.dev.md.template` | Development-mode workflow prompt (8 phases: plan → branch → implement → test → PR → review/merge → release → cleanup) |
 | `Dockerfile.template` | Dev image definition for projects that want a containerized dev environment |
-| `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, infra services commented out |
-| `scripts/resolve-gh-token.sh.template` | Standalone helper (not wired by Dockerfile/compose templates) to resolve `GH_TOKEN`/`GITHUB_TOKEN` without echoing values |
+| `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, mounts gh/opencode config read-only, no docker socket |
+| `mise.toml.template` | Toolchain pins shared by host and dev image |
+| `.dockerignore.template` | Keeps VCS/agent/memory artifacts out of the dev image |
+| `scripts/resolve-gh-token.sh` | Standalone helper (not wired by Dockerfile/compose templates) to resolve `GH_TOKEN`/`GITHUB_TOKEN` — validates with a bounded probe, falls back to the `gh` credential store, never echoes values |
+| `scripts/dev-entrypoint.sh.template` | Sandbox entrypoint: starts the dev command (fast reload) when code exists, sleeps for shell access otherwise |
+| `scripts/open-in-sandbox.sh.template` | Interactive shell inside the sandbox (brings the stack up first) |
+| `scripts/ensure-sandbox-running.sh.template` | Brings the sandbox up without gratuitous rebuilds |
+| `scripts/setup-host-tools.sh.template` | Host bootstrap: mise install + gh auth + toolchain from mise.toml |
+| `scripts/dev-sandbox-rc.sh.template` | `[SANDBOX]` prompt badge and terminal title inside the container |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual, tester) |
 | `.opencode/instructions/*.template` | Workflow, testing, and memory conventions |

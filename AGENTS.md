@@ -67,6 +67,7 @@ engineering-workflow/
 │   ├── PROJECT_CONTEXT.md.template
 │   ├── opencode.json.template
 │   ├── Makefile.template
+│   ├── WORKFLOW_PROMPT.dev.md.template   # development-mode workflow prompt (8 phases)
 │   ├── .opencode/
 │   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
 │   │   ├── instructions/     # workflow, testing, memory
@@ -76,7 +77,9 @@ engineering-workflow/
 │   ├── components/           # per-component Makefile templates (node, go, python, flutter, generic)
 │   ├── Dockerfile.template
 │   ├── docker-compose.yml.template
-│   ├── scripts/              # resolve-gh-token.sh.template
+│   ├── mise.toml.template    # toolchain pins (host + dev image)
+│   ├── .dockerignore.template
+│   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc)
 │   ├── .gitignore.template
 │   └── dependabot.yml.template
 └── .github/                  # GitHub config for THIS repo
