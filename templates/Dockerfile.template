@@ -1,19 +1,41 @@
 # syntax=docker/dockerfile:1.6
 
-# Base image placeholder — replace with the image appropriate for your project.
-# Examples: node:20-slim, python:3.12-slim, ghcr.io/astral-sh/uv:python3.12-bookworm-slim
-ARG BASE_IMAGE=<base-image>
+# Dev sandbox image (topology-neutral). Adapt to your project language/stack.
+ARG GH_CLI_VERSION=v2.101.0
+ARG TARGETARCH
 
-FROM ${BASE_IMAGE}
+FROM <base-image>
 
-# Install system dependencies as needed.
-# RUN apt-get update && apt-get install -y --no-install-recommends <sys-packages> && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    curl \
+    ca-certificates \
+    git \
+    zsh \
+    && rm -rf /var/lib/apt/lists/*
 
-# Set working directory.
+RUN if [ -z "$TARGETARCH" ]; then \
+      case "$(uname -m)" in \
+        x86_64|amd64) TARGETARCH=amd64 ;; \
+        aarch64|arm64) TARGETARCH=arm64 ;; \
+        *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+      esac; \
+    fi \
+    && curl -fsSL "https://github.com/cli/cli/releases/download/${GH_CLI_VERSION}/gh_${GH_CLI_VERSION#v}_linux_${TARGETARCH}.tar.gz" -o /tmp/gh.tar.gz \
+    && tar -xzf /tmp/gh.tar.gz -C /tmp \
+    && mv "/tmp/gh_${GH_CLI_VERSION#v}_linux_${TARGETARCH}/bin/gh" /usr/local/bin/gh \
+    && rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_CLI_VERSION#v}_linux_${TARGETARCH}"
+
+# --- dev-sandbox rc ---
+COPY scripts/dev-sandbox-rc.sh /etc/profile.d/00-dev-sandbox.sh
+RUN chsh -s /usr/bin/zsh root 2>/dev/null || true \
+    && printf '%s\n' '[ -f /etc/profile.d/00-dev-sandbox.sh ] && . /etc/profile.d/00-dev-sandbox.sh' >> /root/.zshrc \
+    && printf '%s\n' '[ -f /etc/profile.d/00-dev-sandbox.sh ] && . /etc/profile.d/00-dev-sandbox.sh' >> /root/.bashrc \
+    && printf '%s\n' '[ -f /etc/profile.d/00-dev-sandbox.sh ] && . /etc/profile.d/00-dev-sandbox.sh' >> /root/.zprofile
+
+# Install stack deps if any. Replace <install-command> as needed.
+# RUN <install-command>
+
 WORKDIR /workspace
 
-# Install dependencies as needed by your project.
-# <install-command>
-
-# Entry point defaults to shell; overridden by compose `command`.
-CMD ["bash"]
+CMD ["sleep", "infinity"]

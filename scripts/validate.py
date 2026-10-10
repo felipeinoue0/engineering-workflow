@@ -138,6 +138,10 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.flutter.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.mixed.yml.template": ["<backend-directory>", "<frontend-directory>"],
+    "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
+    "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
+    "templates/scripts/dev-sandbox-rc.sh.template": ["<project-name>"],
+    "templates/WORKFLOW_PROMPT.dev.md.template": ["<type>", "<issue-number>", "<slug>", "<description>", "<pr-number>"],
 }
 
 # Templates that are intentionally project-agnostic. Listing them keeps the
@@ -165,6 +169,10 @@ GENERIC_TEMPLATES = {
     "templates/components/makefile.component-node",
     "templates/components/makefile.component-python",
     "templates/scripts/resolve-gh-token.sh",
+    "templates/.dockerignore.template",
+    "templates/scripts/ensure-sandbox-running.sh.template",
+    "templates/scripts/open-in-sandbox.sh.template",
+    "templates/scripts/setup-host-tools.sh.template",
 }
 
 # A placeholder in a reference file: <lowercase-hyphenated>. Deliberately does
@@ -1325,6 +1333,7 @@ def check_ci_claims_document_skipped() -> list[str]:
         "templates/.github/workflows/ci.python.yml.template",
         "templates/.github/workflows/ci.flutter.yml.template",
         "templates/.github/workflows/ci.mixed.yml.template",
+        "templates/WORKFLOW_PROMPT.dev.md.template",
     ]
     for rel in targets:
         path = ROOT / rel

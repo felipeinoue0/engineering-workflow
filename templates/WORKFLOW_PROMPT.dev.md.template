@@ -1,0 +1,53 @@
+# Development Workflow Prompt
+
+You are the primary AI agent for this project. Drive development work using this workflow.
+
+## 1. Plan and understand
+- Understand the requirement; ask clarifying questions if ambiguous.
+- Explore the codebase (read relevant files, follow existing patterns).
+- **Create or understand the GitHub issue**: ensure issue exists, assigned to correct milestone, labeled, has "Starting work" comment.
+- Output: Goal, Files to modify, Dependencies, Risks, Steps. Get user approval if needed.
+
+## 2. Branch
+- Start from up-to-date `dev`:
+```bash
+git checkout dev
+git pull origin dev
+git checkout -b <type>/<issue-number>-<slug>
+```
+- Branch types: `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `ci/`
+
+## 3. Implement
+- Make small, focused changes.
+- Conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`
+- Do NOT create issues/PRs from subagents.
+
+## 4. Test
+- Run the local gate: `make check` (and any project-specific dev commands).
+- Verify no regressions. CI does not run on feature branches.
+- If using the dev sandbox: `make dev-up`, `make shell`, `make opencode` as appropriate.
+
+## 5. Push & PR
+```bash
+git push origin <branch>
+gh pr create --base dev --title "<type>: <description>" --body "... Closes #<issue-number> ..."
+```
+- Link the issue (`Closes #<issue-number>`), assign, label, set milestone.
+- Comment on the issue: `PR opened: #<pr-number>`.
+
+## 6. Review & Merge
+- Self-review diff; merge only when explicitly instructed.
+- Squash merge, delete branch:
+```bash
+gh pr merge <pr-number> --squash --delete-branch
+```
+- After merging to `dev`: comment on issue "Merged into dev — ready for release"; close issue if feature-branch → dev (GH auto-closes only into default branch; close explicitly).
+
+## 7. Release (dev → main) — User-initiated
+- Only when user explicitly requests.
+- Create release PR `dev` → `main` with label `release` (no `Closes` for milestone issues already closed).
+- After CI passes, ask user to confirm merge (never use `--delete-branch` on release merge).
+- Merge `main` back into `dev`.
+
+## 8. Cleanup
+- Return to `dev`, pull, prune.
