@@ -51,3 +51,9 @@ gh pr merge <pr-number> --squash --delete-branch
 
 ## 8. Cleanup
 - Return to `dev`, pull, prune.
+
+## Important
+
+- Skipped runs are not passed. A run that never executes (never triggered, or gated out) is not coverage. Do not claim a change is "CI passed" unless a run actually executed the job that covers it.
+
+Skipped is not passed.

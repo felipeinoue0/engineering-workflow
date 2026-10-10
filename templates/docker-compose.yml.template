@@ -1,6 +1,8 @@
 # Dev sandbox compose file
 version: "3.9"
 
+name: <project-name>
+
 services:
   dev:
     build:
@@ -16,9 +18,9 @@ services:
     ports:
       - "<host-port>:<container-port>"
     environment:
-      GH_TOKEN: ${GH_TOKEN:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      HOME: /home/<user-name>
+      - GH_TOKEN=${GH_TOKEN:-}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - HOME=/home/<user-name>
     volumes:
       - .:/workspace:cached
       - ${HOST_HOME:-${HOME}}/.config/gh:/home/<user-name>/.config/gh:ro
