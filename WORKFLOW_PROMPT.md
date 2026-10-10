@@ -44,6 +44,27 @@ Use this workflow as the default process.
 
 Create or update only the project-specific configuration that is necessary. Prefer updating existing files over creating duplicates.
 
+### Repository preparation vs. implementation
+
+When the target project has no implementation yet — a fresh repository, or one
+holding only scaffolding — the job of this workflow is **preparation, not
+implementation**:
+
+1. fill `PROJECT_CONTEXT.md` from the user's brief;
+2. configure `AGENTS.md`, `opencode.json`, and `.opencode/` (agents, instructions, skills);
+3. add the `Makefile`, CI workflow, Dependabot, `CODEOWNERS`, and issue/PR templates;
+4. create the `dev` branch, the milestone, and the setup issue, then the setup branch;
+5. open the setup PR, merge it into `dev`, and close the issue;
+6. **stop.** Do not write application code.
+
+The application issues come next, in the build order recorded in
+`PROJECT_CONTEXT.md`, each with its own issue and branch. A setup pass that also
+implements is two changes wearing one PR, and it makes "is the workflow itself
+correct?" impossible to answer from the review.
+
+The one exception is a `go.mod`-or-equivalent manifest when a project's gate
+cannot run without it; add the manifest, not the feature.
+
 ### Using PROJECT_CONTEXT.md
 
 If `PROJECT_CONTEXT.md` exists in the project root:
@@ -108,7 +129,25 @@ Project-specific configuration may include:
 
 Keep project-specific values separate from this reusable workflow.
 
-When using templates, adapt placeholders to actual project values. Replace `<backend-directory>`, `<package-manager>`, `<linter name>`, and similar placeholders with actual values. Do not leave unreplaced placeholders in final files.
+### Adapt, do not copy
+
+Files reused from `engineering-workflow` are reused by **adapting** them, never by
+copying them verbatim:
+
+- replace every `<placeholder>` with a real value; leave none unreplaced;
+- delete the sections that do not apply — a repository with no UI drops the
+  frontend and visual-QA guidance rather than shipping instructions for code it
+  will never have;
+- replace example commands, directories, stack names, and branch slugs with the
+  project's own;
+- strip provenance that belongs to `engineering-workflow` itself — its
+  `CHANGELOG`, issue numbers, and rationale about the library. A copied changelog
+  is history about the library, not about the consumer project;
+- keep the reusable rules that do apply, unchanged in intent.
+
+A reused file that still carries another project's commands or history is a
+defect: it tells a future agent to run commands this project does not have, and it
+hides where the project's own rules are.
 
 When creating issues, assign to a milestone before work begins. Use `gh issue edit <number> --milestone "<name>"`. Track progress on the GitHub Milestones page.
 

@@ -71,9 +71,9 @@ engineering-workflow/
 │   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
 │   │   ├── instructions/     # workflow, testing, memory
 │   │   └── skills/           # github-workflow
-│   ├── .github/              # workflows (4 variants), CODEOWNERS, ISSUE_TEMPLATE, PR template
+│   ├── .github/              # workflows (5 variants: generic, node, go, python, flutter, mixed), CODEOWNERS, ISSUE_TEMPLATE, PR template
 │   ├── archetypes/           # starter folder templates (web-full, api-only, minimal)
-│   ├── components/           # per-component Makefile templates
+│   ├── components/           # per-component Makefile templates (node, go, python, flutter, generic)
 │   ├── Dockerfile.template
 │   ├── docker-compose.yml.template
 │   ├── scripts/              # resolve-gh-token.sh.template

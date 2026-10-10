@@ -37,6 +37,23 @@ the reference files do not, and the secret-file guard still denies real secrets.
 4. The agent will use `PROJECT_CONTEXT.md` to populate `AGENTS.md` and other config automatically
 5. Customize as needed
 
+### Option C: Prepare an empty repository
+
+For a repository that exists but has no implementation yet, the workflow's job is
+**setup, not implementation**. Tell the agent to prepare the repository:
+
+1. fill `PROJECT_CONTEXT.md` from your brief
+2. configure `AGENTS.md`, `opencode.json`, and `.opencode/` (agents, instructions, skills)
+3. add the `Makefile`, a CI workflow, Dependabot, `CODEOWNERS`, and issue/PR templates
+3. create the `dev` branch, a milestone, the setup issue, and the setup PR → merge to `dev`
+4. **stop** — no application code. The implementation issues follow, in the build
+   order recorded in `PROJECT_CONTEXT.md`, each with its own issue and branch.
+
+The agent **adapts** the reusable files rather than copying them: placeholders get
+real values, inapplicable sections are deleted, and the library's own changelog and
+provenance are stripped. A file that still carries another project's commands or
+history is a defect.
+
 ## Prerequisites
 
 - [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Docker Compose template if your project runs its dev environment in a container
@@ -73,6 +90,7 @@ The workflow follows a structured approach:
 | `.opencode/skills/*.template` | Skills (github-workflow command cookbook) |
 | `.github/workflows/ci.yml.template` | Release-only CI (dev → main) |
 | `.github/workflows/ci.node.yml.template` | Node component CI (release-only) |
+| `.github/workflows/ci.go.yml.template` | Go component CI (release-only) |
 | `.github/workflows/ci.python.yml.template` | Python component CI (release-only) |
 | `.github/workflows/ci.flutter.yml.template` | Flutter component CI (release-only) |
 | `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
