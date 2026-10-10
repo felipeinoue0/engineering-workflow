@@ -19,13 +19,13 @@ services:
     environment:
       - GH_TOKEN=${GH_TOKEN:-}
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
-      - HOME=/home/<user-name>
+      - HOME=/home/devuser
     volumes:
       - .:/workspace:cached
-      - ${HOST_HOME:-${HOME}}/.config/gh:/home/<user-name>/.config/gh:ro
+      - ${HOST_HOME:-${HOME}}/.config/gh:/home/devuser/.config/gh:ro
       - ${HOST_HOME:-${HOME}}/.opencode/bin/opencode:/usr/local/bin/opencode:ro
-      - ${HOST_HOME:-${HOME}}/.config/opencode:/home/<user-name>/.config/opencode:ro
-      - ${HOST_HOME:-${HOME}}/.gitconfig:/home/<user-name>/.gitconfig:ro
+      - ${HOST_HOME:-${HOME}}/.config/opencode:/home/devuser/.config/opencode:ro
+      - ${HOST_HOME:-${HOME}}/.gitconfig:/home/devuser/.gitconfig:ro
     tty: true
     stdin_open: true
 

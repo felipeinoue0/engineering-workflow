@@ -1191,6 +1191,55 @@ def check_dockerfile_args_in_scope() -> list[str]:
     return failures
 
 
+def check_compose_build_args_reach_dockerfile() -> list[str]:
+    """Every build arg the compose template passes must be declared in the Dockerfile.
+
+    The compose template passes HOST_UID/HOST_GID as build args so the image can
+    bake a passwd entry and home matching the host user — a `user:` override on
+    a uid with no account makes interactive shells greet the user with
+    "I have no name!" with no rc files loaded (#59). The arg travelling in one
+    file and being ignored in the other fails *nothing* at build time; the
+    defect surfaces only in the first interactive shell on a docker-capable
+    host, which no CI here runs. So the compose `args:` block is parsed and each
+    key must be declared `ARG <name>` in the Dockerfile template.
+    """
+    failures: list[str] = []
+    compose_rel = "templates/docker-compose.yml.template"
+    dockerfile_rel = "templates/Dockerfile.template"
+    compose_path = ROOT / compose_rel
+    dockerfile_path = ROOT / dockerfile_rel
+    if not compose_path.exists() or not dockerfile_path.exists():
+        return [f"{compose_rel} or {dockerfile_rel}: missing"]
+
+    compose_lines = compose_path.read_text().splitlines()
+    args_keys: list[str] = []
+    for idx, line in enumerate(compose_lines):
+        stripped = line.lstrip()
+        if not stripped.startswith("args:"):
+            continue
+        indent = len(line) - len(stripped)
+        for sibling in compose_lines[idx + 1:]:
+            sibling_indent = len(sibling) - len(sibling.lstrip())
+            if not sibling.strip() or sibling_indent <= indent:
+                break
+            args_keys.append(sibling.split(":", 1)[0].strip())
+        break
+
+    if not args_keys:
+        return [f"{compose_rel}: no build `args:` block found — the Dockerfile "
+                f"cannot receive anything matches its expectations"]
+
+    dockerfile = dockerfile_path.read_text()
+    for name in args_keys:
+        if not re.search(rf"^ARG\s+{name}\b", dockerfile, re.M):
+            failures.append(
+                f"{compose_rel} passes build arg {name!r} but {dockerfile_rel} never "
+                f"declares it — the value is silently dropped and the image bakes "
+                f"no account for the runtime user"
+            )
+    return failures
+
+
 def check_no_literal_github_token_in_shipped_files() -> list[str]:
     failures: list[str] = []
     for root, _, files in os.walk("templates"):
@@ -1458,6 +1507,7 @@ CHECKS = [
     ("compose template forwards both GitHub tokens", check_compose_forwards_both_tokens),
     ("compose optional blocks are valid", check_compose_optional_blocks_are_valid),
     ("Dockerfile build ARGs are in scope where they are used", check_dockerfile_args_in_scope),
+    ("compose build args reach the Dockerfile", check_compose_build_args_reach_dockerfile),
     ("documented models are assigned", check_documented_models_are_assigned),
     ("reference and template agree on models", check_reference_and_template_agree_on_models),
     ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),
