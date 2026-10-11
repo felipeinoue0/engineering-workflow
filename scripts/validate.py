@@ -137,6 +137,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/workflows/ci.go.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.flutter.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.rust.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.mixed.yml.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
     "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
@@ -168,6 +169,7 @@ GENERIC_TEMPLATES = {
     "templates/components/makefile.component-go",
     "templates/components/makefile.component-node",
     "templates/components/makefile.component-python",
+    "templates/components/makefile.component-rust",
     "templates/scripts/resolve-gh-token.sh",
     "templates/.dockerignore.template",
     "templates/scripts/ensure-sandbox-running.sh.template",
@@ -915,6 +917,12 @@ def check_ci_template_uses_locked_installs() -> list[str]:
         if rel_lower.endswith("ci.flutter.yml.template"):
             if "flutter pub get" not in active:
                 failures.append(f"{rel}: uses flutter but missing `flutter pub get`")
+        if rel_lower.endswith("ci.rust.yml.template"):
+            if "--locked" not in active:
+                failures.append(
+                    f"{rel}: uses cargo but no `--locked` — Cargo.lock is the lockfile, "
+                    f"and an unlocked run resolves a dependency set nobody reviewed"
+                )
         # generic: if npm mentioned and no ci, warn? but be ecosystem-aware
     return failures
 
@@ -1451,17 +1459,14 @@ def check_ci_claims_document_skipped() -> list[str]:
     its template and echoed in each workflow template a consumer copies.
     """
     failures: list[str] = []
+    # The workflow templates are globbed, not listed. A hardcoded list is exactly
+    # how a *new* CI variant escapes the rule that it must carry the warning --
+    # nobody executes a list, so it rots. The fixed documents stay named.
     targets = [
         "AGENTS.md",
         "templates/AGENTS.md.template",
-        "templates/.github/workflows/ci.yml.template",
-        "templates/.github/workflows/ci.node.yml.template",
-        "templates/.github/workflows/ci.go.yml.template",
-        "templates/.github/workflows/ci.python.yml.template",
-        "templates/.github/workflows/ci.flutter.yml.template",
-        "templates/.github/workflows/ci.mixed.yml.template",
         "templates/WORKFLOW_PROMPT.dev.md.template",
-    ]
+    ] + [str(p.relative_to(ROOT)) for p in sorted(ROOT.glob("templates/.github/workflows/ci*.yml*"))]
     for rel in targets:
         path = ROOT / rel
         if not path.exists():

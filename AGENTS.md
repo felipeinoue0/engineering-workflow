@@ -72,9 +72,9 @@ engineering-workflow/
 │   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
 │   │   ├── instructions/     # workflow, testing, memory
 │   │   └── skills/           # github-workflow
-│   ├── .github/              # workflows (5 variants: generic, node, go, python, flutter, mixed), CODEOWNERS, ISSUE_TEMPLATE, PR template
+│   ├── .github/              # workflows (7 variants: generic, node, go, python, flutter, rust, mixed), CODEOWNERS, ISSUE_TEMPLATE, PR template
 │   ├── archetypes/           # starter folder templates (web-full, api-only, minimal)
-│   ├── components/           # per-component Makefile templates (node, go, python, flutter, generic)
+│   ├── components/           # per-component Makefile templates (node, go, python, flutter, rust, generic)
 │   ├── Dockerfile.template
 │   ├── docker-compose.yml.template
 │   ├── mise.toml.template    # toolchain pins (host + dev image)
@@ -114,7 +114,7 @@ Runs `scripts/validate.py`, which asserts:
 | Every agent has exactly one prompt source | Each agent in the config has a matching markdown file, and no `prompt` key in the JSON to drift against it |
 | Secret-file guard denies real secrets | Permission tables are resolved as OpenCode resolves them (last match wins, agent over global) against a corpus of leak commands, for every agent in both configs |
 | Shipped CI paths match its working directories | A `paths:` filter naming a directory no job builds is a *valid* workflow that never triggers — CI that never runs looks fine, so there is no failure to notice |
-| Shipped CI installs from lockfiles | `npm ci` and `uv sync --locked`, not the unlocked forms that rewrite the lockfile on a runner and pass against a dependency set nobody reviewed |
+| Shipped CI installs from lockfiles | `npm ci`, `uv sync --locked`, and `cargo … --locked`, not the unlocked forms that rewrite the lockfile on a runner and pass against a dependency set nobody reviewed |
 | Shipped CI optional blocks are valid | The commented-out `services:` and e2e job still parse when uncommented, and keep their health checks — nobody executes commented lines, so they rot unnoticed |
 | `.opencode/.gitignore` is not self-ignored | A guard that ignores itself is dropped on clone, silently un-shipping the rule |
 | Dependabot targets `dev`, not the default branch | Its default is the repo's *default* branch, which would put release PRs on `main` and bypass the integration branch |

@@ -101,6 +101,7 @@ The workflow follows a structured approach:
 | `.github/workflows/ci.go.yml.template` | Go component CI (release-only) |
 | `.github/workflows/ci.python.yml.template` | Python component CI (release-only) |
 | `.github/workflows/ci.flutter.yml.template` | Flutter component CI (release-only) |
+| `.github/workflows/ci.rust.yml.template` | Rust component CI (release-only) |
 | `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
