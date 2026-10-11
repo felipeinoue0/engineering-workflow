@@ -1240,6 +1240,42 @@ def check_compose_build_args_reach_dockerfile() -> list[str]:
     return failures
 
 
+def check_compose_template_host_port_is_overridable() -> list[str]:
+    """The compose template's published host port must be overridable per project.
+
+    Two dev sandboxes that both publish the same host port cannot run at once:
+    the second container fails to program its port mapping, and can be left
+    running with *no network attachment at all*. With no network, Docker falls
+    back to copying the host's `/etc/resolv.conf` into the container — on a host
+    using systemd-resolved that is `127.0.0.53`, which is dead inside the
+    container netns — so every DNS lookup fails and the in-container agent
+    cannot reach the model API (the opencode TUI retries "Unable to connect"
+    forever).
+
+    A literal host port in the template is copied verbatim into every project,
+    so the collision is baked in with nothing to notice it: the first sandbox
+    starts fine, and the failure only appears when a second one runs. The
+    template must therefore map the host side through an env override that falls
+    back to the `<host-port>` placeholder a copying project substitutes, e.g.
+    `${HOST_PORT:-<host-port>}:<container-port>`, so each project can pick a
+    distinct port.
+    """
+    rel = "templates/docker-compose.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+    text = path.read_text()
+    pattern = re.compile(r"\$\{[A-Z][A-Z0-9_]*:-<host-port>\}\s*:\s*<container-port>")
+    if not pattern.search(text):
+        return [
+            f"{rel}: the dev service's published host port is not overridable — "
+            f"expected `${{HOST_PORT:-<host-port>}}:<container-port>`. A hardcoded "
+            f"host port collides when two dev sandboxes run, and the second "
+            f"container can be left with no network, killing DNS inside it."
+        ]
+    return []
+
+
 def check_no_literal_github_token_in_shipped_files() -> list[str]:
     failures: list[str] = []
     for root, _, files in os.walk("templates"):
@@ -1508,6 +1544,7 @@ CHECKS = [
     ("compose optional blocks are valid", check_compose_optional_blocks_are_valid),
     ("Dockerfile build ARGs are in scope where they are used", check_dockerfile_args_in_scope),
     ("compose build args reach the Dockerfile", check_compose_build_args_reach_dockerfile),
+    ("compose template host port is overridable", check_compose_template_host_port_is_overridable),
     ("documented models are assigned", check_documented_models_are_assigned),
     ("reference and template agree on models", check_reference_and_template_agree_on_models),
     ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),

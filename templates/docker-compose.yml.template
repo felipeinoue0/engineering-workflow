@@ -15,7 +15,11 @@ services:
       - "host.docker.internal:host-gateway"
     command: ["./scripts/dev-entrypoint.sh"]
     ports:
-      - "<host-port>:<container-port>"
+      # Host port only; the container port is fixed. The host side is overridable
+      # per project via HOST_PORT so two dev sandboxes can run at once — two
+      # containers publishing the same host port means the second cannot program
+      # its mapping and can be left with no network attachment at all.
+      - "${HOST_PORT:-<host-port>}:<container-port>"
     environment:
       - GH_TOKEN=${GH_TOKEN:-}
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
