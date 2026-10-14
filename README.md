@@ -78,6 +78,7 @@ The workflow follows a structured approach:
 | Template | Purpose |
 |----------|---------|
 | `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
+| `README.md.template` | Reader-first README: About and How to use first, developer detail last, always with a GitHub repository link |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
@@ -92,6 +93,8 @@ The workflow follows a structured approach:
 | `scripts/ensure-sandbox-running.sh.template` | Brings the sandbox up without gratuitous rebuilds |
 | `scripts/setup-host-tools.sh.template` | Host bootstrap: mise install + gh auth + toolchain from mise.toml |
 | `scripts/dev-sandbox-rc.sh.template` | `[SANDBOX]` prompt badge and terminal title inside the container |
+| `scripts/screenshots.mjs.template` | Playwright harness for reproducible README screenshots (fail-loud guards, both themes, `SCREENSHOTS_DIR` override) |
+| `docs/screenshots/README.md.template` | Screenshot regeneration guide, including the missing-fonts → blank-image gotcha |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual, tester) |
 | `.opencode/instructions/*.template` | Workflow, testing, and memory conventions |
@@ -119,6 +122,7 @@ template without filling these produces a valid-looking but silent no-op.
 | Placeholder | Appears in | Set to |
 |-------------|-----------|--------|
 | `<project-name>` | `PROJECT_CONTEXT.md.template` | Your project's name |
+| `<github-repo-url>` | `README.md.template`, `PROJECT_CONTEXT.md.template`, `AGENTS.md.template` | Your repository URL (e.g. `https://github.com/you/your-project`) |
 | `<backend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Backend path (e.g. `backend`) |
 | `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Frontend path (e.g. `frontend`) |
 | `<entry-point>` | `ci.yml.template` | Backend entry module (e.g. `main.py`) |

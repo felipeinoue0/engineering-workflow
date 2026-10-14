@@ -78,6 +78,7 @@ PROJECT_PLACEHOLDERS = {
     "<entry-point>",
     "<install-command>",
     "<project-name>",
+    "<github-repo-url>",
     "<your-github-username>",
     "<reviewer>",
     "<path-pattern>",
@@ -112,7 +113,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
         "<env-file-path>",
         "<run-migrations>",
     ],
-    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<backend-directory>", "<frontend-directory>"],
+    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<github-repo-url>", "<backend-directory>", "<frontend-directory>"],
+    "templates/README.md.template": ["<project-name>", "<github-repo-url>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",
@@ -1602,6 +1604,94 @@ def check_screenshot_harness_ships() -> list[str]:
     return failures
 
 
+README_REQUIRED_SECTIONS = [
+    "About",
+    "How to use",
+    "Screenshots",
+    "Architecture",
+    "Repository",
+    "How to develop",
+    "Tech stack",
+    "License",
+]
+
+
+def _slugify_heading(text: str) -> str:
+    """Approximate GitHub's heading anchor slug: lowercase, drop punctuation,
+    spaces to hyphens."""
+    lowered = text.strip().lower()
+    kept = re.sub(r"[^\w\s-]", "", lowered, flags=re.UNICODE)
+    return re.sub(r"\s+", "-", kept.strip())
+
+
+def check_readme_template_is_reader_first() -> list[str]:
+    """The README template must exist, lead with the reader, and keep a valid TOC.
+
+    The four completed projects drifted: section names differed, one shipped a
+    TOC that did not match its headings (dead anchors), one had no repository
+    link at all, and only two had a literal end-user "How to use". A template is
+    the cheapest place to fix all four at once — but only if the shape it ships
+    is checkable. HTML-commented optional sections are ignored so a project can
+    keep or drop them without tripping the check.
+    """
+    path = ROOT / "templates/README.md.template"
+    if not path.exists():
+        return ["templates/README.md.template: missing"]
+
+    text = re.sub(r"<!--.*?-->", "", path.read_text(), flags=re.DOTALL)
+
+    headings: list[str] = []
+    toc_targets: list[str] = []
+    in_fence = False
+    in_toc = False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        if heading:
+            title = heading.group(1)
+            headings.append(title)
+            in_toc = title.strip().lower() == "table of contents"
+            continue
+        if in_toc:
+            link = re.match(r"\s*-\s*\[[^\]]+\]\(#([a-z0-9-]+)\)", line)
+            if link:
+                toc_targets.append(link.group(1))
+
+    failures: list[str] = []
+    for section in README_REQUIRED_SECTIONS:
+        if section not in headings:
+            failures.append(
+                f"templates/README.md.template: missing `## {section}` — the reader-first "
+                f"structure every project should start from"
+            )
+
+    heading_slugs = {_slugify_heading(h) for h in headings}
+    for target in toc_targets:
+        if target not in heading_slugs:
+            failures.append(
+                f"templates/README.md.template: Table of contents links to #{target}, "
+                f"which is not a heading — a dead anchor"
+            )
+    for section in README_REQUIRED_SECTIONS:
+        if _slugify_heading(section) not in toc_targets:
+            failures.append(f"templates/README.md.template: `## {section}` is missing from the Table of contents")
+
+    if "How to use" in headings and "How to develop" in headings:
+        if headings.index("How to use") > headings.index("How to develop"):
+            failures.append(
+                "templates/README.md.template: `How to develop` precedes `How to use` — "
+                "the README must read for the user before the developer"
+            )
+
+    if "<github-repo-url>" not in path.read_text():
+        failures.append("templates/README.md.template: no `<github-repo-url>` placeholder — the repository link is mandatory")
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1632,6 +1722,7 @@ CHECKS = [
     ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
+    ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]

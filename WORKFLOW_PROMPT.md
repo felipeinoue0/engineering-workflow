@@ -70,6 +70,22 @@ correct?" impossible to answer from the review.
 The one exception is a `go.mod`-or-equivalent manifest when a project's gate
 cannot run without it; add the manifest, not the feature.
 
+### Write the README for the reader
+
+Scaffold the project README from `README.md.template`; do not write it from
+scratch. Order it for the reader, not the developer:
+
+- **About** and **How to use** come first — what the project is, and how a user
+  uses it without opening the source. Ship only the essential implementation
+  surface; the code is the detailed version.
+- Developer detail (**How to develop**, commands, ports) comes last.
+- Keep the Table of contents in sync with the `##` headings — a dead anchor is
+  worse than no TOC.
+- Always fill the **Repository** section with the GitHub URL from
+  `PROJECT_CONTEXT.md`, and link the running app to it too (an About page or
+  footer), so a reader is one click from the source.
+- Delete the optional sections rather than leaving placeholders.
+
 ### Using PROJECT_CONTEXT.md
 
 If `PROJECT_CONTEXT.md` exists in the project root:
