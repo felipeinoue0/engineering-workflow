@@ -109,6 +109,11 @@ If `PROJECT_CONTEXT.md` exists in the project root:
 4. If `PROJECT_CONTEXT.md` is incomplete, fill gaps from codebase inspection
 5. If `PROJECT_CONTEXT.md` does not exist, infer project context from codebase inspection (existing behavior) and ask the user for any information that cannot be inferred
 
+**Design Decisions**, **Status**, and **Backlog** do not map to an `AGENTS.md`
+section — they shape *how* the agent works rather than *what the project is*:
+respect settled decisions (do not re-open them), do not re-do finished work, and
+create implementation issues in the recorded build order.
+
 ### Agent permissions (mandatory)
 
 When configuring opencode.json, ensure the plan agent has restricted Task tool permissions:
@@ -387,6 +392,11 @@ Do not create a new global workflow prompt. Maintain and improve the existing ca
 
 CHANGELOG
 
+- 2026-10-14
+  Problem: `PROJECT_CONTEXT.md.template` captured what the project is — identity, stack, architecture, commands — but not **why** decisions were made, where the work currently stands, or what is queued next. Those answers lived only in people's heads or in commit history, so an agent re-litigated settled decisions and could not tell done from not-done; with no recorded build order, it had to guess the sequence for implementation issues.
+  Improvement: Added three sections to `PROJECT_CONTEXT.md.template` — **Design Decisions** (settled choices plus rationale, so they are not re-opened), **Status** (done vs. in progress, so finished work is not redone), and **Backlog** (what is next, in build order). Noted in `WORKFLOW_PROMPT.md` that these three sections shape how the agent works rather than mapping to an `AGENTS.md` section, and updated the README template and placeholder tables.
+  Reusable reason: Every project accumulates decisions whose rationale is invisible once the people who made them move on, and a fresh context file that records *why* — not just *what* — spares the next session from relitigating them. A recorded build order also keeps issue creation deterministic instead of guessed.
+  Requirement: conditional.
 - 2026-10-14
   Problem: Three verification gaps the doctrine did not cover. Visual verification was only a `testing.md` section, never a step in the iteration workflow, so an agent could finish a UI-touching change without ever being told to look at it. There was no gate/baseline doctrine, so a newcomer on an inherited red suite "fixed" pre-existing failures inside an unrelated PR — making "is my change correct?" unanswerable from the diff — or adopted a gate that cannot fail (no tests collected, a job that always skips) and read it as green. And a test that truncates or drops tables acts on whatever `DATABASE_URL` points at, so a misconfigured run can wipe a real database.
   Improvement: Made visual verification a step in `workflow.md`'s "4. Test" (conditional on a `visual` subagent, pointing at `testing.md` → "Visual checks") and added it to the dev-mode prompt's test phase. Added a "Gates and baselines" section to `testing.md` — do not fix pre-existing failures inside an unrelated PR, record a known-failing baseline, and treat a gate that cannot fail as unverified rather than passed. Added a "Destructive tests must assert the target database" subsection requiring the suite to assert the connected database's name before it destroys anything. Echoed the doctrine in `WORKFLOW_PROMPT.md` Phase 2 (CI) and Phase 3 (Find list). No validator change: the existing instruction-pair checks keep both tiers in sync.

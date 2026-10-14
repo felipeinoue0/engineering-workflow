@@ -77,7 +77,7 @@ The workflow follows a structured approach:
 
 | Template | Purpose |
 |----------|---------|
-| `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
+| `PROJECT_CONTEXT.md.template` | Structured project context — identity, stack, architecture, design decisions, status, and backlog; fills AGENTS.md placeholders automatically |
 | `README.md.template` | Reader-first README: About and How to use first, developer detail last, always with a GitHub repository link |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
@@ -122,6 +122,8 @@ template without filling these produces a valid-looking but silent no-op.
 | Placeholder | Appears in | Set to |
 |-------------|-----------|--------|
 | `<project-name>` | `PROJECT_CONTEXT.md.template` | Your project's name |
+| `<decision>`, `<why>` | `PROJECT_CONTEXT.md.template` | A settled design decision and the reason it was made |
+| `<done>`, `<in-progress>`, `<next-task>`, `<following-task>` | `PROJECT_CONTEXT.md.template` | Status and backlog entries (backlog listed in build order) |
 | `<github-repo-url>` | `README.md.template`, `PROJECT_CONTEXT.md.template`, `AGENTS.md.template` | Your repository URL (e.g. `https://github.com/you/your-project`) |
 | `<backend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Backend path (e.g. `backend`) |
 | `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Frontend path (e.g. `frontend`) |
