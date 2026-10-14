@@ -1,0 +1,6 @@
+# mise.toml — single source of truth for the project toolchain (host + dev image).
+# Replace <...> placeholders as needed.
+
+[tools]
+<stack-tool> = "<stack-version>"
+gh = "2.102.0"

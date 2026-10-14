@@ -7,11 +7,33 @@ the issue and PR assigned, labeled, linked, and commented at each milestone.
 
 ### GitHub conventions (apply to every step)
 
-- **Assignee**: set `ASSIGNEE` in your project's `AGENTS.md` to your GitHub handle; the commands below use it
+- **Assignee**: set `ASSIGNEE` in your project's `AGENTS.md` to your GitHub handle; use `--assignee $ASSIGNEE` (or substitute that handle) in the GitHub CLI commands below
 - **Labels**: match the commit type (see table below)
 - **Milestones**: every issue must be assigned to a milestone (see "Milestone conventions" below)
 - **Comments**: post at every milestone (see "Comment milestones" below)
 - **Linking**: every PR references its issue (`Closes #N`), and branch names include the issue number
+- **Multi-line bodies**: write issue/PR/comment bodies with `--body-file -` and a quoted heredoc, never inline `--body "..."` (see below)
+
+### Writing issue and PR bodies
+
+Write multi-line bodies with `--body-file -` and a **quoted** heredoc; never pass
+them inline to `--body "..."`. In an inline body the shell expands backticks and
+`$(...)` *before* `gh` sees the text, so fenced code blocks, `Closes #N`, and
+command examples silently mangle or execute. A quoted `<<'EOF'` heredoc passes
+the text through literally.
+
+```bash
+gh issue create \
+  --title "<type>: <short description>" \
+  --body-file - \
+  --label "<label>" --assignee "$ASSIGNEE" --milestone "<milestone-name>" <<'EOF'
+## Problem
+
+`make check` fails when ... — backticks and $(command) stay literal here.
+EOF
+```
+
+The same applies to `gh pr create`, `gh issue comment`, and `gh pr comment`.
 
 ### Linking conventions (mandatory)
 
@@ -126,6 +148,12 @@ Post these comments automatically — no user prompting required:
 
 - Run all checks: `make check` (or project-specific commands in AGENTS.md)
 - Verify no regressions before pushing
+- If the change is user-visible and the project defines a `visual` subagent,
+  capture the affected screen(s) and have the `visual` subagent review them — in
+  both themes. A page can be visually broken (clipped text, overflowing
+  container, contrast failure, a dark theme that only works in light) while every
+  test is green. See `testing.md` → "Visual checks" for the cadence and which
+  artifact the change needs.
 - CI only validates on `dev` → `main` PRs — local testing is your gate
 
 ### 5. Push & PR (feature branch → dev)
@@ -204,11 +232,31 @@ gh pr create \
 - **Ask user to confirm merge**: "CI passed. Ready to merge dev to main?"
 - Only merge after user confirms:
   ```bash
-  gh pr merge <pr-number> --squash --delete-branch
+  gh pr merge <pr-number> --squash
   ```
+
+  **Never add `--delete-branch` to a release merge.** The release PR's head
+  branch is `dev` itself, so `--delete-branch` deletes the integration branch
+  from the remote — which breaks Dependabot (`target-branch: dev`), any
+  lockfile-upgrade automation that fetches `origin/dev`, and every future PR's
+  base. `--delete-branch` belongs to step 6, for feature branches only.
 - After merging:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "Released in <commit-sha>"`
   - **Comment on the PR**: `gh pr comment <pr-number> --body "Released — thanks!"`
+- **Merge `main` back into `dev`** — a squash merge leaves `dev` and `main`
+  diverged at the old merge-base, so the *next* release PR would re-list every
+  file from this one:
+  ```bash
+  git checkout dev
+  git pull origin dev
+  git merge origin/main -m "Merge remote-tracking branch 'origin/main' into dev"
+  git push origin dev
+  ```
+- **Verify `dev` survived** — an empty output means the integration branch is
+  gone and everything that targets it is broken:
+  ```bash
+  git ls-remote --heads origin dev   # must print a line
+  ```
 - **Always return to dev after release merge**:
   ```bash
   git checkout dev
@@ -225,6 +273,9 @@ git remote prune origin
 
 - **Always end on `dev`** — this is the working branch with the latest integrated features
 - Verify clean state: only `dev` remains locally and on the remote
+  ```bash
+  git ls-remote --heads origin dev   # must print a line — empty means dev is gone
+  ```
 
 ### Environment Notes
 

@@ -66,9 +66,9 @@ def extract_active_yaml_block(text: str, marker: str) -> str:
 # adding it here.
 PROJECT_PLACEHOLDERS = {
     "<backend-directory>",
-    "<backend-dir>",
+    "<backend-directory>",
     "<frontend-directory>",
-    "<frontend-dir>",
+    "<frontend-directory>",
     "<env-file-path>",
     "<run-migrations>",
     "<run-dev-command>",
@@ -78,6 +78,7 @@ PROJECT_PLACEHOLDERS = {
     "<entry-point>",
     "<install-command>",
     "<project-name>",
+    "<github-repo-url>",
     "<your-github-username>",
     "<reviewer>",
     "<path-pattern>",
@@ -112,7 +113,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
         "<env-file-path>",
         "<run-migrations>",
     ],
-    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<backend-dir>", "<frontend-dir>"],
+    "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<github-repo-url>", "<backend-directory>", "<frontend-directory>"],
+    "templates/README.md.template": ["<project-name>", "<github-repo-url>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",
@@ -129,12 +131,20 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
     "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
     "templates/.opencode/agents/frontend.md.template": ["<frontend-directory>"],
+    "templates/.opencode/agents/tester.md.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.opencode/instructions/testing.md.template": ["<backend-test-command>", "<frontend-test-command>"],
     "templates/.opencode/instructions/workflow.md.template": ["<your-github-username>", "<issue-number>"],
+    "templates/.opencode/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
     "templates/.github/workflows/ci.node.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.go.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.flutter.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/ci.rust.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.mixed.yml.template": ["<backend-directory>", "<frontend-directory>"],
+    "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
+    "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
+    "templates/scripts/dev-sandbox-rc.sh.template": ["<project-name>"],
+    "templates/WORKFLOW_PROMPT.dev.md.template": ["<type>", "<issue-number>", "<slug>", "<description>", "<pr-number>"],
 }
 
 # Templates that are intentionally project-agnostic. Listing them keeps the
@@ -148,6 +158,28 @@ GENERIC_TEMPLATES = {
     "templates/.opencode/agents/plan.md.template",
     "templates/.opencode/agents/reviewer.md.template",
     "templates/.opencode/agents/visual.md.template",
+    "templates/.opencode/instructions/memory.md.template",
+    "templates/archetypes/ai.md",
+    "templates/archetypes/api-backend.md",
+    "templates/archetypes/cli.md",
+    "templates/archetypes/game-multiplayer-text.md",
+    "templates/archetypes/game-single-player.md",
+    "templates/archetypes/mobile.md",
+    "templates/archetypes/web-frontend-only.md",
+    "templates/archetypes/web-full.md",
+    "templates/components/makefile.component-flutter",
+    "templates/components/makefile.component-generic",
+    "templates/components/makefile.component-go",
+    "templates/components/makefile.component-node",
+    "templates/components/makefile.component-python",
+    "templates/components/makefile.component-rust",
+    "templates/scripts/resolve-gh-token.sh",
+    "templates/.dockerignore.template",
+    "templates/scripts/ensure-sandbox-running.sh.template",
+    "templates/scripts/open-in-sandbox.sh.template",
+    "templates/scripts/setup-host-tools.sh.template",
+    "templates/scripts/screenshots.mjs.template",
+    "templates/docs/screenshots/README.md.template",
 }
 
 # A placeholder in a reference file: <lowercase-hyphenated>. Deliberately does
@@ -228,6 +260,8 @@ AGENT_CONFIGS = {
 INSTRUCTION_PAIRS = {
     ".opencode/instructions/workflow.md": "templates/.opencode/instructions/workflow.md.template",
     ".opencode/instructions/testing.md": "templates/.opencode/instructions/testing.md.template",
+    ".opencode/instructions/memory.md": "templates/.opencode/instructions/memory.md.template",
+    ".opencode/skills/github-workflow/SKILL.md": "templates/.opencode/skills/github-workflow/SKILL.md.template",
 }
 
 # --------------------------------------------------------------------------
@@ -419,11 +453,12 @@ def _substantive_lines_by_section(path: Path) -> dict[str, int]:
 CONTENT_PARITY_FLOOR = 0.90
 
 # Agents whose output drives a change, and so are the ones that need a plan
-# before they start. `build` edits files; `visual` never edits but its verdict
-# is what a human acts on, so an unplanned pass produces findings nobody can
-# use. `plan` and `reviewer` are excluded: one produces the plan, the other
-# reviews what already exists.
-PLAN_FIRST_AGENTS = ("build", "visual")
+# before they start. `build` edits files; `tester` edits test files and its
+# result is what gates a merge; `visual` never edits but its verdict is what a
+# human acts on, so an unplanned pass produces findings nobody can use. `plan`
+# and `reviewer` are excluded: one produces the plan, the other reviews what
+# already exists.
+PLAN_FIRST_AGENTS = ("build", "visual", "tester")
 
 # A model id as written in a config or in prose: provider-qualified, and
 # specific enough that a prose mention can be checked against the config.
@@ -710,6 +745,48 @@ def check_secret_guard() -> list[str]:
                     verdict = resolve(rules, target)
                     failures.append(f"{config_rel}: permission.{namespace} resolves {verdict!r} for {target}, want 'allow'")
 
+        # An agent that narrows `edit` to a set of globs must not re-open a
+        # secrets file. The agent map is merged over the top-level one, so an
+        # allow listed after the top-level deny *overrides* it — the same
+        # last-match-wins hazard the bash map has.
+        edit_top = top.get("edit", {})
+        for name, agent in config.get("agent", {}).items():
+            agent_edit = agent.get("permission", {}).get("edit")
+            if not isinstance(agent_edit, dict) or not agent_edit:
+                continue  # no agent-level edit rules; the top-level guard stands
+            rules = merged(edit_top, agent_edit)
+            for target in SECRET_PATHS:
+                if resolve(rules, target) == "allow":
+                    failures.append(
+                        f"{config_rel}: agent '{name}' edit allows secret {target!r} — "
+                        f"its globs override the top-level deny"
+                    )
+            for target in SAFE_READS:
+                if resolve(rules, target) != "allow":
+                    failures.append(
+                        f"{config_rel}: agent '{name}' edit resolves "
+                        f"{resolve(rules, target)!r} for {target}, want 'allow'"
+                    )
+            keys = list(rules)
+            for allow_pat, allow_val in agent_edit.items():
+                if allow_val != "allow":
+                    continue
+                for target in SECRET_PATHS:
+                    if not fnmatch.fnmatch(target, allow_pat):
+                        continue  # cannot reach a secrets file; nothing to defend
+                    later_deny = any(
+                        pat != allow_pat
+                        and val == "deny"
+                        and keys.index(pat) > keys.index(allow_pat)
+                        and fnmatch.fnmatch(target, pat)
+                        for pat, val in rules.items()
+                    )
+                    if not later_deny:
+                        failures.append(
+                            f"{config_rel}: agent '{name}': broad edit allow {allow_pat!r} "
+                            f"is the last match for {target!r} — nothing denies it afterwards"
+                        )
+
         bash_top = top.get("bash", {})
         agents = config.get("agent", {})
         if not agents:
@@ -845,6 +922,12 @@ def check_ci_template_uses_locked_installs() -> list[str]:
         if rel_lower.endswith("ci.flutter.yml.template"):
             if "flutter pub get" not in active:
                 failures.append(f"{rel}: uses flutter but missing `flutter pub get`")
+        if rel_lower.endswith("ci.rust.yml.template"):
+            if "--locked" not in active:
+                failures.append(
+                    f"{rel}: uses cargo but no `--locked` — Cargo.lock is the lockfile, "
+                    f"and an unlocked run resolves a dependency set nobody reviewed"
+                )
         # generic: if npm mentioned and no ci, warn? but be ecosystem-aware
     return failures
 
@@ -1079,6 +1162,133 @@ def check_compose_optional_blocks_are_valid() -> list[str]:
     return failures
 
 
+def check_dockerfile_args_in_scope() -> list[str]:
+    """A Dockerfile ARG must be declared where the instruction that uses it lives.
+
+    An ARG declared before the first FROM is in scope *only* for the FROM lines
+    themselves — every instruction after FROM expands it empty. The dev-sandbox
+    template shipped `ARG GH_CLI_VERSION` before FROM, so `${GH_CLI_VERSION}` in
+    the RUN step was nothing, the gh download URL became
+    `/download//gh__linux_amd64.tar.gz`, and the build 404'd at a step no static
+    lint or CI run executes (#57). `TARGETARCH` survived only because the RUN
+    falls back to `uname`; `GH_CLI_VERSION` had no fallback.
+
+    The fix is a one-line re-declaration after FROM, so this asserts that every
+    ARG named before the first FROM is named again after it — making the
+    empty-expansion footgun visible at `make check` time instead of at first
+    build on a docker-capable host.
+    """
+    failures: list[str] = []
+    rel = "templates/Dockerfile.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    lines = path.read_text().splitlines()
+    from_idx = next(
+        (i for i, line in enumerate(lines) if line.lstrip().upper().startswith("FROM ")),
+        None,
+    )
+    if from_idx is None:
+        return [f"{rel}: no FROM line — cannot determine where ARGs are in scope"]
+
+    before = "\n".join(lines[:from_idx])
+    after = "\n".join(lines[from_idx + 1:])
+    for match in re.finditer(r"^ARG\s+([A-Za-z_][A-Za-z0-9_]*)", before, re.M):
+        name = match.group(1)
+        if not re.search(rf"^ARG\s+{name}\b", after, re.M):
+            failures.append(
+                f"{rel}: ARG {name} is declared only before FROM — it expands empty "
+                f"in every instruction after FROM; re-declare it after FROM (with its default)"
+            )
+    return failures
+
+
+def check_compose_build_args_reach_dockerfile() -> list[str]:
+    """Every build arg the compose template passes must be declared in the Dockerfile.
+
+    The compose template passes HOST_UID/HOST_GID as build args so the image can
+    bake a passwd entry and home matching the host user — a `user:` override on
+    a uid with no account makes interactive shells greet the user with
+    "I have no name!" with no rc files loaded (#59). The arg travelling in one
+    file and being ignored in the other fails *nothing* at build time; the
+    defect surfaces only in the first interactive shell on a docker-capable
+    host, which no CI here runs. So the compose `args:` block is parsed and each
+    key must be declared `ARG <name>` in the Dockerfile template.
+    """
+    failures: list[str] = []
+    compose_rel = "templates/docker-compose.yml.template"
+    dockerfile_rel = "templates/Dockerfile.template"
+    compose_path = ROOT / compose_rel
+    dockerfile_path = ROOT / dockerfile_rel
+    if not compose_path.exists() or not dockerfile_path.exists():
+        return [f"{compose_rel} or {dockerfile_rel}: missing"]
+
+    compose_lines = compose_path.read_text().splitlines()
+    args_keys: list[str] = []
+    for idx, line in enumerate(compose_lines):
+        stripped = line.lstrip()
+        if not stripped.startswith("args:"):
+            continue
+        indent = len(line) - len(stripped)
+        for sibling in compose_lines[idx + 1:]:
+            sibling_indent = len(sibling) - len(sibling.lstrip())
+            if not sibling.strip() or sibling_indent <= indent:
+                break
+            args_keys.append(sibling.split(":", 1)[0].strip())
+        break
+
+    if not args_keys:
+        return [f"{compose_rel}: no build `args:` block found — the Dockerfile "
+                f"cannot receive anything matches its expectations"]
+
+    dockerfile = dockerfile_path.read_text()
+    for name in args_keys:
+        if not re.search(rf"^ARG\s+{name}\b", dockerfile, re.M):
+            failures.append(
+                f"{compose_rel} passes build arg {name!r} but {dockerfile_rel} never "
+                f"declares it — the value is silently dropped and the image bakes "
+                f"no account for the runtime user"
+            )
+    return failures
+
+
+def check_compose_template_host_port_is_overridable() -> list[str]:
+    """The compose template's published host port must be overridable per project.
+
+    Two dev sandboxes that both publish the same host port cannot run at once:
+    the second container fails to program its port mapping, and can be left
+    running with *no network attachment at all*. With no network, Docker falls
+    back to copying the host's `/etc/resolv.conf` into the container — on a host
+    using systemd-resolved that is `127.0.0.53`, which is dead inside the
+    container netns — so every DNS lookup fails and the in-container agent
+    cannot reach the model API (the opencode TUI retries "Unable to connect"
+    forever).
+
+    A literal host port in the template is copied verbatim into every project,
+    so the collision is baked in with nothing to notice it: the first sandbox
+    starts fine, and the failure only appears when a second one runs. The
+    template must therefore map the host side through an env override that falls
+    back to the `<host-port>` placeholder a copying project substitutes, e.g.
+    `${HOST_PORT:-<host-port>}:<container-port>`, so each project can pick a
+    distinct port.
+    """
+    rel = "templates/docker-compose.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+    text = path.read_text()
+    pattern = re.compile(r"\$\{[A-Z][A-Z0-9_]*:-<host-port>\}\s*:\s*<container-port>")
+    if not pattern.search(text):
+        return [
+            f"{rel}: the dev service's published host port is not overridable — "
+            f"expected `${{HOST_PORT:-<host-port>}}:<container-port>`. A hardcoded "
+            f"host port collides when two dev sandboxes run, and the second "
+            f"container can be left with no network, killing DNS inside it."
+        ]
+    return []
+
+
 def check_no_literal_github_token_in_shipped_files() -> list[str]:
     failures: list[str] = []
     for root, _, files in os.walk("templates"):
@@ -1213,6 +1423,318 @@ def check_plan_first_rule_reaches_writing_agents() -> list[str]:
     return failures
 
 
+def check_release_merge_preserves_dev() -> list[str]:
+    """A release merge must never delete `dev`, its own head branch.
+
+    `gh pr merge --delete-branch` on a release PR deletes the integration branch
+    from the remote — breaking anything that targets it (Dependabot with
+    `target-branch: dev`, any automation that fetches `origin/dev`, every future
+    PR's base). A squash merge also leaves `dev` and `main` diverged, so the next
+    release PR would re-list every file unless `main` is merged back first. The
+    guidance is only useful if it ships in the template too.
+    """
+    failures: list[str] = []
+    for rel in (
+        ".opencode/instructions/workflow.md",
+        "templates/.opencode/instructions/workflow.md.template",
+    ):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        text = path.read_text()
+        if "Never add `--delete-branch` to a release merge" not in text:
+            failures.append(
+                f"{rel}: no warning against `--delete-branch` on a release merge — "
+                f"the habit deletes the integration branch"
+            )
+        if "git merge origin/main" not in text:
+            failures.append(f"{rel}: no step merging main back into dev after the release")
+        if "git ls-remote --heads origin dev" not in text:
+            failures.append(f"{rel}: no check that the dev branch survived the release")
+    return failures
+
+
+def check_ci_claims_document_skipped() -> list[str]:
+    """Every shipped CI reference must say that a skipped run is not a pass.
+
+    A triggered run whose jobs were all gated out, or a `paths:` filter the
+    change never touches, verifies nothing yet reads as green. That trap is only
+    avoidable while the guidance is present, so it is stated in `AGENTS.md` and
+    its template and echoed in each workflow template a consumer copies.
+    """
+    failures: list[str] = []
+    # The workflow templates are globbed, not listed. A hardcoded list is exactly
+    # how a *new* CI variant escapes the rule that it must carry the warning --
+    # nobody executes a list, so it rots. The fixed documents stay named.
+    targets = [
+        "AGENTS.md",
+        "templates/AGENTS.md.template",
+        "templates/WORKFLOW_PROMPT.dev.md.template",
+    ] + [str(p.relative_to(ROOT)) for p in sorted(ROOT.glob("templates/.github/workflows/ci*.yml*"))]
+    for rel in targets:
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        if "Skipped is not passed" not in path.read_text():
+            failures.append(
+                f"{rel}: does not state that a skipped run is not a passed run"
+            )
+    return failures
+
+
+def check_skills_ship_in_both_tiers() -> list[str]:
+    """A skill in one tier must have its counterpart in the other.
+
+    `AGENTS.md` names a `github-workflow` skill as available. The reference under
+    `.opencode/skills/` is this repo's working example; the `.template` is what a
+    consumer copies. Either alone is a defect: reference-only means the skill is
+    advertised but never shipped, template-only means a copyable file nothing
+    here validates. The reverse direction is checked too, so a stray template
+    cannot ship without a reference.
+    """
+    failures: list[str] = []
+    reference = {p.parent.name for p in ROOT.glob(".opencode/skills/*/SKILL.md")}
+    template = {p.parent.name for p in ROOT.glob("templates/.opencode/skills/*/SKILL.md.template")}
+    if not reference and not template:
+        return [
+            "no skills found under .opencode/skills/ or templates/.opencode/skills/ — "
+            "skill discovery is broken, so this check would pass on anything"
+        ]
+    for name in sorted(reference - template):
+        failures.append(
+            f".opencode/skills/{name}/SKILL.md: no template at "
+            f"templates/.opencode/skills/{name}/SKILL.md.template — the skill is "
+            f"advertised but never shipped to a copied project"
+        )
+    for name in sorted(template - reference):
+        failures.append(
+            f"templates/.opencode/skills/{name}/SKILL.md.template: no reference at "
+            f".opencode/skills/{name}/SKILL.md — a copyable skill nothing here validates"
+        )
+    return failures
+
+
+def check_memory_directory_is_gitignored() -> list[str]:
+    """`.opencode/memory/` is local-only and must be ignored in both tiers.
+
+    It holds per-machine session state with no place in version control. Root
+    forgetting the rule commits this repo's session notes; a template forgetting
+    it means every copied project commits its own. Guard both.
+    """
+    failures: list[str] = []
+    for rel in (".gitignore", "templates/.gitignore.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        if ".opencode/memory/" not in path.read_text():
+            failures.append(f"{rel}: does not ignore `.opencode/memory/`")
+    return failures
+
+
+def check_makefile_has_opencode_upgrade() -> list[str]:
+    """Both Makefiles must offer a host-side opencode upgrade path.
+
+    opencode is bind-mounted into the dev sandbox from the host read-only, so
+    it can only be upgraded on the host — and a file bind mount pins the inode,
+    so a running sandbox keeps the old binary until it restarts. Without a
+    documented, scripted target, every project rediscovers this (the four
+    completed projects did). The target must carry a `##` help comment, or
+    `make help` hides the one command a user needs to upgrade.
+    """
+    failures: list[str] = []
+    for rel in ("Makefile", "templates/Makefile.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        text = path.read_text()
+        if not re.search(r"^opencode-upgrade:", text, re.M):
+            failures.append(
+                f"{rel}: no `opencode-upgrade:` target — opencode is mounted read-only "
+                f"from the host, so there is otherwise no way to upgrade it"
+            )
+            continue
+        if not re.search(r"^opencode-upgrade:.*## ", text, re.M):
+            failures.append(f"{rel}: `opencode-upgrade` has no `##` help comment, so `make help` hides it")
+        if not re.search(r"^opencode-version:", text, re.M):
+            failures.append(f"{rel}: no `opencode-version:` target to report the installed version")
+    return failures
+
+
+def check_screenshot_harness_ships() -> list[str]:
+    """Every project must be able to regenerate its README screenshots.
+
+    Of the four projects built from these templates, two shipped a screenshot
+    tour whose capture recipe lived only in gitignored session memory and /tmp
+    scripts — lost the moment the sandbox reset. The harness must therefore ship
+    in the template, wired to a Make target, and keep its fail-loud guard (a
+    blank or error-state capture is never a usable image). A gutted harness that
+    silently writes empty PNGs is worse than none, because the failure is
+    invisible.
+    """
+    failures: list[str] = []
+
+    harness = ROOT / "templates/scripts/screenshots.mjs.template"
+    if not harness.exists():
+        failures.append("templates/scripts/screenshots.mjs.template: missing")
+    else:
+        text = harness.read_text()
+        if "SCREENSHOTS_DIR" not in text:
+            failures.append("templates/scripts/screenshots.mjs.template: no SCREENSHOTS_DIR override")
+        if "REFUSED to write" not in text:
+            failures.append(
+                "templates/scripts/screenshots.mjs.template: no fail-loud guard — "
+                "a harness that writes blank/error-state captures silently is worse than none"
+            )
+
+    docs = ROOT / "templates/docs/screenshots/README.md.template"
+    if not docs.exists():
+        failures.append("templates/docs/screenshots/README.md.template: missing regeneration guide")
+
+    makefile = ROOT / "templates/Makefile.template"
+    if not makefile.exists():
+        failures.append("templates/Makefile.template: missing")
+    elif not re.search(r"^screenshots:.*## ", makefile.read_text(), re.M):
+        failures.append(
+            "templates/Makefile.template: no `screenshots` target with a `##` help comment — "
+            "the harness ships but nothing runs it"
+        )
+    return failures
+
+
+def check_documented_archetypes_match_shipped() -> list[str]:
+    """The archetype list in README.md and AGENTS.md must match the shipped files.
+
+    The list had drifted to "(web-full, api-only, minimal)" while the directory
+    held eight differently-named files — one name that does not exist and three
+    that do, omitted. Nothing compared the two, so the drift was silent. The same
+    comparison keeps GENERIC_TEMPLATES honest: a stale path there declares an
+    archetype that is not shipped and skips one that is.
+    """
+    failures: list[str] = []
+    shipped = sorted(p.stem for p in (ROOT / "templates/archetypes").glob("*.md"))
+    if not shipped:
+        return ["templates/archetypes/: no archetype files found"]
+
+    for doc in ("README.md", "AGENTS.md"):
+        path = ROOT / doc
+        if not path.exists():
+            failures.append(f"{doc}: missing")
+            continue
+        match = re.search(r"archetypes[^\n(]*\(([^)]*)\)", path.read_text())
+        if not match:
+            failures.append(f"{doc}: no `archetypes (...)` list to check — the shipped set is undocumented")
+            continue
+        listed = sorted(part.strip() for part in match.group(1).split(",") if part.strip())
+        if listed != shipped:
+            missing = sorted(set(shipped) - set(listed))
+            extra = sorted(set(listed) - set(shipped))
+            failures.append(
+                f"{doc}: archetype list does not match templates/archetypes/ "
+                f"(missing: {missing or 'none'}; not shipped: {extra or 'none'})"
+            )
+
+    declared = {p for p in GENERIC_TEMPLATES if "/archetypes/" in p}
+    expected = {f"templates/archetypes/{name}.md" for name in shipped}
+    if declared != expected:
+        failures.append(
+            f"GENERIC_TEMPLATES: archetype entries do not match the shipped files "
+            f"(missing: {sorted(expected - declared) or 'none'}; stale: {sorted(declared - expected) or 'none'})"
+        )
+    return failures
+
+
+README_REQUIRED_SECTIONS = [
+    "About",
+    "How to use",
+    "Screenshots",
+    "Architecture",
+    "Repository",
+    "How to develop",
+    "Tech stack",
+    "License",
+]
+
+
+def _slugify_heading(text: str) -> str:
+    """Approximate GitHub's heading anchor slug: lowercase, drop punctuation,
+    spaces to hyphens."""
+    lowered = text.strip().lower()
+    kept = re.sub(r"[^\w\s-]", "", lowered, flags=re.UNICODE)
+    return re.sub(r"\s+", "-", kept.strip())
+
+
+def check_readme_template_is_reader_first() -> list[str]:
+    """The README template must exist, lead with the reader, and keep a valid TOC.
+
+    The four completed projects drifted: section names differed, one shipped a
+    TOC that did not match its headings (dead anchors), one had no repository
+    link at all, and only two had a literal end-user "How to use". A template is
+    the cheapest place to fix all four at once — but only if the shape it ships
+    is checkable. HTML-commented optional sections are ignored so a project can
+    keep or drop them without tripping the check.
+    """
+    path = ROOT / "templates/README.md.template"
+    if not path.exists():
+        return ["templates/README.md.template: missing"]
+
+    text = re.sub(r"<!--.*?-->", "", path.read_text(), flags=re.DOTALL)
+
+    headings: list[str] = []
+    toc_targets: list[str] = []
+    in_fence = False
+    in_toc = False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        if heading:
+            title = heading.group(1)
+            headings.append(title)
+            in_toc = title.strip().lower() == "table of contents"
+            continue
+        if in_toc:
+            link = re.match(r"\s*-\s*\[[^\]]+\]\(#([a-z0-9-]+)\)", line)
+            if link:
+                toc_targets.append(link.group(1))
+
+    failures: list[str] = []
+    for section in README_REQUIRED_SECTIONS:
+        if section not in headings:
+            failures.append(
+                f"templates/README.md.template: missing `## {section}` — the reader-first "
+                f"structure every project should start from"
+            )
+
+    heading_slugs = {_slugify_heading(h) for h in headings}
+    for target in toc_targets:
+        if target not in heading_slugs:
+            failures.append(
+                f"templates/README.md.template: Table of contents links to #{target}, "
+                f"which is not a heading — a dead anchor"
+            )
+    for section in README_REQUIRED_SECTIONS:
+        if _slugify_heading(section) not in toc_targets:
+            failures.append(f"templates/README.md.template: `## {section}` is missing from the Table of contents")
+
+    if "How to use" in headings and "How to develop" in headings:
+        if headings.index("How to use") > headings.index("How to develop"):
+            failures.append(
+                "templates/README.md.template: `How to develop` precedes `How to use` — "
+                "the README must read for the user before the developer"
+            )
+
+    if "<github-repo-url>" not in path.read_text():
+        failures.append("templates/README.md.template: no `<github-repo-url>` placeholder — the repository link is mandatory")
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1231,9 +1753,20 @@ CHECKS = [
     ("no devcontainer artifacts ship", check_no_devcontainer_artifacts),
     ("compose template forwards both GitHub tokens", check_compose_forwards_both_tokens),
     ("compose optional blocks are valid", check_compose_optional_blocks_are_valid),
+    ("Dockerfile build ARGs are in scope where they are used", check_dockerfile_args_in_scope),
+    ("compose build args reach the Dockerfile", check_compose_build_args_reach_dockerfile),
+    ("compose template host port is overridable", check_compose_template_host_port_is_overridable),
     ("documented models are assigned", check_documented_models_are_assigned),
     ("reference and template agree on models", check_reference_and_template_agree_on_models),
     ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),
+    ("release merge never deletes the integration branch", check_release_merge_preserves_dev),
+    ("CI verification claims document that skipped is not passed", check_ci_claims_document_skipped),
+    ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
+    ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
+    ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
+    ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
+    ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
+    ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]

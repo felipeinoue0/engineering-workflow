@@ -52,7 +52,8 @@ docker-compose.override.yml
 
 # OpenCode
 .opencode/node_modules/
-# OpenCode session memory — agent-local progress file. It records in-flight work
+# OpenCode session memory — agent-local state. It records in-flight work
 # (issue, branch, next action), which is per-machine and per-session by nature,
-# so it is never committed. This line is already here; no need to add it again.
+# so it is never committed. These lines are already here; no need to add them.
+.opencode/memory/
 .opencode/progress.md

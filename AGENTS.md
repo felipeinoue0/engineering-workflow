@@ -55,19 +55,31 @@ engineering-workflow/
 │   │   ├── build.md          # Build agent definition
 │   │   ├── plan.md           # Plan agent definition
 │   │   └── reviewer.md       # Reviewer agent definition
-│   └── instructions/
-│       ├── workflow.md        # Standard iteration workflow
-│       └── testing.md         # Testing requirements
+│   ├── instructions/
+│   │   ├── workflow.md        # Standard iteration workflow
+│   │   ├── testing.md         # Testing requirements (incl. visual checks)
+│   │   └── memory.md          # 4-tier session memory rules
+│   └── skills/
+│       └── github-workflow/
+│           └── SKILL.md       # Git/issue/PR command cookbook
 ├── templates/                # Generic copyable templates (with placeholders)
 │   ├── AGENTS.md.template
 │   ├── PROJECT_CONTEXT.md.template
 │   ├── opencode.json.template
 │   ├── Makefile.template
+│   ├── WORKFLOW_PROMPT.dev.md.template   # development-mode workflow prompt (8 phases)
 │   ├── .opencode/
-│   ├── .github/
+│   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
+│   │   ├── instructions/     # workflow, testing, memory
+│   │   └── skills/           # github-workflow
+│   ├── .github/              # workflows (7 variants: generic, node, go, python, flutter, rust, mixed), CODEOWNERS, ISSUE_TEMPLATE, PR template
+│   ├── archetypes/           # starter folder templates (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full)
+│   ├── components/           # per-component Makefile templates (node, go, python, flutter, rust, generic)
 │   ├── Dockerfile.template
 │   ├── docker-compose.yml.template
-│   ├── scripts/
+│   ├── mise.toml.template    # toolchain pins (host + dev image)
+│   ├── .dockerignore.template
+│   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc)
 │   ├── .gitignore.template
 │   └── dependabot.yml.template
 └── .github/                  # GitHub config for THIS repo
@@ -102,20 +114,31 @@ Runs `scripts/validate.py`, which asserts:
 | Every agent has exactly one prompt source | Each agent in the config has a matching markdown file, and no `prompt` key in the JSON to drift against it |
 | Secret-file guard denies real secrets | Permission tables are resolved as OpenCode resolves them (last match wins, agent over global) against a corpus of leak commands, for every agent in both configs |
 | Shipped CI paths match its working directories | A `paths:` filter naming a directory no job builds is a *valid* workflow that never triggers — CI that never runs looks fine, so there is no failure to notice |
-| Shipped CI installs from lockfiles | `npm ci` and `uv sync --locked`, not the unlocked forms that rewrite the lockfile on a runner and pass against a dependency set nobody reviewed |
+| Shipped CI installs from lockfiles | `npm ci`, `uv sync --locked`, and `cargo … --locked`, not the unlocked forms that rewrite the lockfile on a runner and pass against a dependency set nobody reviewed |
 | Shipped CI optional blocks are valid | The commented-out `services:` and e2e job still parse when uncommented, and keep their health checks — nobody executes commented lines, so they rot unnoticed |
 | `.opencode/.gitignore` is not self-ignored | A guard that ignores itself is dropped on clone, silently un-shipping the rule |
 | Dependabot targets `dev`, not the default branch | Its default is the repo's *default* branch, which would put release PRs on `main` and bypass the integration branch |
 | no devcontainer artifacts ship | The devcontainer solution is gone from every shipped file — docs that still name it advertise a setup a copying project cannot reproduce |
 | compose template forwards both GitHub tokens | `docker-compose.yml.template` interpolates `GH_TOKEN` *and* `GITHUB_TOKEN` at runtime — forwarding only one silently breaks the projects that set the other, and the failure surfaces as an unauthenticated `gh` inside the container, not as a config error |
 | compose optional blocks are valid | The commented-out Postgres and Redis services still parse when uncommented, and keep their health checks — nobody executes commented lines, so they rot unnoticed |
+| Dockerfile build ARGs are in scope where they are used | An ARG declared before the first `FROM` expands empty in every instruction after it — a download URL built from an unset version 404s at build time in a way no linter catches. Each pre-FROM ARG must be re-declared after FROM |
+| compose build args reach the Dockerfile | Compose passes `HOST_UID`/`HOST_GID` as build args so the image can bake a passwd entry and home matching the host user — an arg the Dockerfile never declares is silently dropped, and the shell greets the user with "I have no name!" on first interactive use. Every key in the compose `args:` block must have an `ARG` in the Dockerfile |
+| compose template host port is overridable | The dev service publishes `"${HOST_PORT:-<host-port>}:<container-port>"`, not a literal — a hardcoded host port collides when two dev sandboxes run, and the second container can be left with no network attachment at all, which kills DNS inside it (the in-container agent then cannot reach the model API) |
 | no literal GitHub token value ships | No template contains a 30+ character token assigned to `GH_TOKEN`/`GITHUB_TOKEN` — a pasted real token would authenticate from the image into every project that copies the template, and the check is the only thing standing between that typo and a published secret |
 | documented models are assigned | Every model id named in `AGENTS.md` prose is assigned to an agent in the paired `opencode.json` — prose documents an id that no config assigns, and it fails at spawn rather than at config load, so it surfaces as an agent that will not start |
 | reference and template agree on models | Root and template configs assign the same model to every agent they both define — the template is what consumers copy, and it is the one mirrored fact with nothing comparing it |
-| plan-first rule reaches every writing agent | `## Plan first` is present in the `build` and `visual` prompts, in both tiers — `plan.md` forbidding `build` enforces the split in one direction only. Presence is checkable, behaviour is not, so this guards the prompt text and nothing more |
+| plan-first rule reaches every writing agent | `## Plan first` is present in the `build`, `visual`, and `tester` prompts, in both tiers — `plan.md` forbidding `build` enforces the split in one direction only. Presence is checkable, behaviour is not, so this guards the prompt text and nothing more |
+| release merge never deletes the integration branch | A `dev` → `main` merge must not pass `--delete-branch` (its head is `dev` itself), must merge `main` back into `dev`, and must confirm `dev` survived — the habit deletes the integration branch and breaks everything that targets it |
+| CI verification claims document that skipped is not passed | `AGENTS.md`, its template, and every workflow template state that a gated-out or never-triggered run is not a pass — a run that executed nothing still reads as green |
+| every skill ships in both tiers | Every skill under `.opencode/skills/` has a `.template` counterpart, and vice versa — catches a skill advertised in `AGENTS.md` but never shipped to a copied project |
+| memory directory is gitignored in both tiers | `.opencode/memory/` is listed in `.gitignore` and `templates/.gitignore.template` — an unignored memory dir commits per-machine session notes |
+| both Makefiles offer a host-side opencode upgrade | `Makefile` and `templates/Makefile.template` carry an `opencode-upgrade` target (with a `##` help comment) and an `opencode-version` target — opencode is bind-mounted read-only from the host, and a file mount pins the inode, so without a scripted host-side upgrade every project rediscovers that an in-container upgrade silently does nothing |
+| screenshot harness ships, wired, and fail-loud | `templates/scripts/screenshots.mjs.template` exists with a `SCREENSHOTS_DIR` override and its fail-loud guard, `templates/docs/screenshots/README.md.template` documents regeneration, and `templates/Makefile.template` carries a `screenshots` target — two of four projects lost their capture recipe to gitignored memory and `/tmp`, and a gutted harness that writes blank PNGs fails invisibly |
+| README template is reader-first with a valid TOC | `templates/README.md.template` carries the required sections in reader-first order (About and How to use before How to develop), a Table of contents whose links all resolve to headings, and the GitHub-repository-URL placeholder — the four finished projects drifted on exactly these (wrong section order, dead anchors, no repository link) |
+| documented archetypes match shipped files | The `archetypes (...)` list in `README.md` and `AGENTS.md`, and the archetype entries in `GENERIC_TEMPLATES`, name exactly the files under `templates/archetypes/` — the docs had drifted to three names, one of which never existed, while eight files shipped, and nothing compared the list to the directory |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
-The last six are regression guards for footguns this repo has already shipped once. The last one guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
+Every check here guards a failure mode that is otherwise silent — a rule that looks shipped but is not, a run that looks green but executed nothing. The last row guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
 
 ### Ad-hoc Checks
 
@@ -239,24 +262,31 @@ Each agent's instructions live in exactly one place: the body of
 sources for one agent drift apart, and nothing states which one wins.
 
 This repo is a template library with no application code, so it configures only
-these three. `backend`, `frontend`, and `visual` ship as templates under
+these three. `backend`, `frontend`, `visual`, and `tester` ship as templates under
 `templates/` for consuming projects that do have a backend and frontend.
 
 ### Skills
 
 - Load relevant skills when working on specific domains (e.g., template design, GitHub workflow, OpenCode configuration)
+- `github-workflow` ships in both tiers — `.opencode/skills/github-workflow/SKILL.md` is this repo's copy, `templates/.opencode/skills/github-workflow/SKILL.md.template` is the copyable one. It is the command cookbook; `workflow.md` remains the policy authority.
 
-### Session Memory (progress file)
+### Session Memory (4-tier)
 
-- At the START of every new chat: read `.opencode/progress.md` (if it exists) and
-  resume from its "Next action" — this is how long-running work survives between
-  sessions. If the file references an issue/branch/PR, continue that work unless
-  the user says otherwise.
-- During work: update the file after each milestone (issue created, branch
-  renamed, code done, tests run, PR opened, merged).
-- Keep it small: prune completed detail to one line; cap at ~80–100 lines;
-  never store secrets/tokens/credentials; it is gitignored and must never be
-  committed.
+- At the START of every new chat: read `.opencode/memory/global.md` then
+  `.opencode/memory/current.md` and resume from "Next action" — this is how
+  long-running work survives between sessions. If the state references an
+  issue/branch/PR, continue that work unless the user says otherwise.
+- At meaningful milestones (issue created, branch renamed, code done, tests
+  run, PR opened, merged) update `global.md`; update `current.md` after each
+  step and at session end rotate the oldest archive out so only 3 remain.
+- Durable, reusable lessons (a footgun, the command that works, a decision's
+  rationale) go to `lessons.md`; offload them there when `global.md` approaches
+  its cap rather than letting tracked work and lessons share one file.
+- Keep sizes bounded: `global.md` ≤ ~200 lines, `lessons.md` ≤ ~100 lines,
+  `current.md` ≤ ~100 lines, archive files ≤ ~50 lines each; never store
+  secrets/tokens/credentials.
+- The whole `.opencode/memory/` directory is gitignored and must never be
+  committed. Full rules: `.opencode/instructions/memory.md`.
 
 ### Rules for Agents
 
@@ -269,3 +299,18 @@ All workflow rules that agents must follow are documented in this file. This rep
 - template/reference file separation;
 - environment and secret-file rules;
 - any project-specific constraints or permissions.
+
+### CI triggers (read this before claiming a change is verified)
+
+CI here runs on release PRs (`dev` → `main`) and manual dispatch — never on a
+feature-branch push. Two things can make a run verify nothing:
+
+- a `paths:` filter that the change does not touch means the workflow does not
+  trigger at all; and
+- a job gated behind a label or `if:` condition comes back `skipped`, not
+  `passed`.
+
+**Skipped is not passed.** A triggered run whose jobs were all gated out, or a
+run that never happened, is not coverage. Do not describe a change as "CI
+passed" unless a run actually executed the job that covers it; if it did not,
+say the change is unverified and test it locally.

@@ -306,6 +306,58 @@
           "*/.env.*": "deny"
         }
       }
+    },
+    "tester": {
+      "description": "Writes and runs tests for <backend-directory> and <frontend-directory>",
+      "mode": "subagent",
+      "permission": {
+        "edit": {
+          "**/test*": "allow",
+          "**/*_test*": "allow",
+          "**/*.test.*": "allow",
+          "**/*.spec.*": "allow",
+          "**/conftest.py": "allow",
+          "**/pytest.ini": "allow",
+          "**/vitest.config.*": "allow",
+          "**/jest.config.*": "allow",
+          "**/*.env": "deny",
+          "**/*.env.*": "deny",
+          "**/*.env.example": "allow",
+          "**/*.envrc": "deny"
+        },
+        "bash": {
+          "*": "ask",
+          "cd <backend-directory>*": "allow",
+          "cd <frontend-directory>*": "allow",
+          "uv run*": "allow",
+          "pytest*": "allow",
+          "python*": "allow",
+          "npm*": "allow",
+          "npx*": "allow",
+          "printenv*": "deny",
+          "env": "deny",
+          "env *": "deny",
+          "docker compose config*": "deny",
+          "docker-compose config*": "deny",
+          "docker * config*": "deny",
+          "docker * env": "deny",
+          "docker * env *": "deny",
+          "docker inspect*": "deny",
+          "*.env": "deny",
+          "*.envrc": "deny",
+          "* .env": "deny",
+          "* .envrc": "deny",
+          "*/.env": "deny",
+          "*/.envrc": "deny",
+          "* .env*": "deny",
+          "*/.env*": "deny",
+          "* .envrc*": "deny",
+          "*/.envrc*": "deny",
+          "*.env.*": "deny",
+          "* .env.*": "deny",
+          "*/.env.*": "deny"
+        }
+      }
     }
   }
 }

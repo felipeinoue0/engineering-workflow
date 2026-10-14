@@ -10,6 +10,7 @@
 
 - **Project Name**: <project-name>
 - **One-liner**: <one sentence describing what it does and who it is for>
+- **GitHub repository**: <github-repo-url> (e.g., `https://github.com/you/your-project`) — used in the README and any in-app "About"/footer link
 
 ## Problem
 
@@ -56,16 +57,36 @@ Frontend → Backend API → Database
               External Services
 ```
 
+## Design Decisions
+
+Record the choices that are already settled and **why**, so they are not
+re-opened. The reason is the part that stops re-litigation: a decision without
+its rationale gets relitigated on the next session.
+
+One entry per decision: what, and the reason. Date it when it changes over time.
+
+```
+- <decision> — <why> (YYYY-MM-DD)
+```
+
+Examples:
+
+- "PostgreSQL over SQLite — concurrent writers and a real migration path."
+- "JWT over server sessions — the API is consumed by a mobile client."
+- "One repo, not polyrepo — a single agent works across the stack."
+
+Delete this section if there is nothing to record yet.
+
 ## Topology
 
 List the components that make up this project. This is the single source of
 truth for Makefile/CI/dependabot. Add as many components as needed (N backends,
 N frontends, CLI, services, mobile, AI). The "web-full" archetype keeps
-`<backend-dir>` and `<frontend-dir>` as written below.
+`<backend-directory>` and `<frontend-directory>` as written below.
 
 Components (example):
-- kind: backend, path: <backend-dir>, purpose: API and business logic
-- kind: frontend, path: <frontend-dir>, purpose: User interface
+- kind: backend, path: <backend-directory>, purpose: API and business logic
+- kind: frontend, path: <frontend-directory>, purpose: User interface
 
 ## Directory Layout
 
@@ -73,8 +94,8 @@ Derived from the topology above. For the web-full archetype, keep these two
 lines as is. Describe a different layout here if your topology differs.
 
 ```text
-<backend-dir>/    # API and business logic
-<frontend-dir>/   # User interface
+<backend-directory>/    # API and business logic
+<frontend-directory>/   # User interface
 ```
 
 ## Key Commands
@@ -89,6 +110,25 @@ Fill in the commands your project uses. Delete any line that does not apply.
 - **Build**: `<command>` (e.g., `npm run build`, `docker build`)
 - **Migrations**: `<command>` (e.g., `alembic upgrade head`, `npx prisma migrate dev`)
 - **Format**: `<command>` (e.g., `ruff format .`, `prettier --write .`)
+
+## Status
+
+Where the work currently stands, so the agent does not re-do finished work or
+pick up something already in flight. Keep it short.
+
+- **Done**: <done>
+- **In progress**: <in-progress>
+
+## Backlog
+
+What is queued next, **in build order** — the order the implementation issues
+should be created and worked. The agent uses this to sequence work, so an
+unordered list leaves it guessing.
+
+1. <next-task>
+2. <following-task>
+
+Delete this section if the backlog lives entirely in GitHub issues.
 
 ## Notes
 

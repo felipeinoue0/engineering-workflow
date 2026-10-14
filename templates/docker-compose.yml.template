@@ -1,65 +1,64 @@
-# Topology-neutral Docker Compose template for development.
-# This is intended for consumer projects, not this template library.
-# Adjust services/ports to match your project topology (N backends/frontends/CLI).
-# Infra services (Postgres/Redis/etc.) are commented out — enable only if needed.
+# Dev sandbox compose file
 
-version: "3.9"
+name: <project-name>
 
 services:
   dev:
-    # Build from the template Dockerfile in this directory.
     build:
       context: .
       dockerfile: Dockerfile
-    # Use a generic service name; rename per your topology if you add more services.
-    container_name: <project-name>-dev
-    # Run as host user to avoid permission issues with bind mounts.
+      args:
+        HOST_UID: ${HOST_UID:-1000}
+        HOST_GID: ${HOST_GID:-1000}
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
-    working_dir: /workspace
-    # Mount source code read-write.
-    volumes:
-      - .:/workspace
-    # Forward GitHub tokens if present (resolved at runtime). Never commit tokens.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["./scripts/dev-entrypoint.sh"]
+    ports:
+      # Host port only; the container port is fixed. The host side is overridable
+      # per project via HOST_PORT so two dev sandboxes can run at once — two
+      # containers publishing the same host port means the second cannot program
+      # its mapping and can be left with no network attachment at all.
+      - "${HOST_PORT:-<host-port>}:<container-port>"
     environment:
       - GH_TOKEN=${GH_TOKEN:-}
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
-    # Expose application ports as needed. Add/remove as required.
-    ports:
-      - "<host-port>:<container-port>"
-    # Keep container alive for interactive work.
+      - HOME=/home/devuser
+    volumes:
+      - .:/workspace:cached
+      - ${HOST_HOME:-${HOME}}/.config/gh:/home/devuser/.config/gh:ro
+      - ${HOST_HOME:-${HOME}}/.opencode/bin/opencode:/usr/local/bin/opencode:ro
+      - ${HOST_HOME:-${HOME}}/.config/opencode:/home/devuser/.config/opencode:ro
+      - ${HOST_HOME:-${HOME}}/.gitconfig:/home/devuser/.gitconfig:ro
     tty: true
     stdin_open: true
-    # Override with your project command if desired (e.g., make dev).
-    command: ["bash"]
 
-  # Optional: database (comment out if not needed).
-  # db:
-  #   image: postgres:<version>
-  #   environment:
-  #     - POSTGRES_USER=<db-user>
-  #     - POSTGRES_PASSWORD=<db-password>
-  #     - POSTGRES_DB=<db-name>
-  #   ports:
-  #     - "<db-host-port>:5432"
-  #   volumes:
-  #     - pgdata:/var/lib/postgresql/data
-  #   healthcheck:
-  #     test: ["CMD-SHELL", "pg_isready -U <db-user> -d <db-name>"]
-  #     interval: 5s
-  #     timeout: 5s
-  #     retries: 5
+# Optional: database
+# db:
+#   image: postgres:<version>
+#   environment:
+#     - POSTGRES_USER=<db-user>
+#     - POSTGRES_PASSWORD=<db-password>
+#     - POSTGRES_DB=<db-name>
+#   ports:
+#     - "<db-host-port>:5432"
+#   volumes:
+#     - pgdata:/var/lib/postgresql/data
+#   healthcheck:
+#     test: ["CMD-SHELL", "pg_isready -U <db-user> -d <db-name>"]
+#     interval: 5s
+#     timeout: 5s
+#     retries: 5
 
-  # Optional: cache/queue (comment out if not needed).
-  # redis:
-  #   image: redis:<version>
-  #   ports:
-  #     - "<redis-host-port>:6379"
-  #   healthcheck:
-  #     test: ["CMD", "redis-cli", "ping"]
-  #     interval: 5s
-  #     timeout: 3s
-  #     retries: 5
+# redis:
+#   image: redis:<version>
+#   ports:
+#     - "<redis-host-port>:6379"
+#   healthcheck:
+#     test: ["CMD", "redis-cli", "ping"]
+#     interval: 5s
+#     timeout: 3s
+#     retries: 5
 
-# Volumes for optional services.
 # volumes:
 #   pgdata:

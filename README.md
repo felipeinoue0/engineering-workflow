@@ -37,11 +37,28 @@ the reference files do not, and the secret-file guard still denies real secrets.
 4. The agent will use `PROJECT_CONTEXT.md` to populate `AGENTS.md` and other config automatically
 5. Customize as needed
 
+### Option C: Prepare an empty repository
+
+For a repository that exists but has no implementation yet, the workflow's job is
+**setup, not implementation**. Tell the agent to prepare the repository:
+
+1. fill `PROJECT_CONTEXT.md` from your brief
+2. configure `AGENTS.md`, `opencode.json`, and `.opencode/` (agents, instructions, skills)
+3. add the `Makefile`, a CI workflow, Dependabot, `CODEOWNERS`, and issue/PR templates
+3. create the `dev` branch, a milestone, the setup issue, and the setup PR → merge to `dev`
+4. **stop** — no application code. The implementation issues follow, in the build
+   order recorded in `PROJECT_CONTEXT.md`, each with its own issue and branch.
+
+The agent **adapts** the reusable files rather than copying them: placeholders get
+real values, inapplicable sections are deleted, and the library's own changelog and
+provenance are stripped. A file that still carries another project's commands or
+history is a defect.
+
 ## Prerequisites
 
 - [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Docker Compose template if your project runs its dev environment in a container
 - Git configured
-- OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs)
+- OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs). Upgrade it with `make opencode-upgrade` (the binary lives on the host and is mounted read-only into the dev sandbox, so it can only be upgraded there).
 
 ## 6-Phase Methodology
 
@@ -60,22 +77,42 @@ The workflow follows a structured approach:
 
 | Template | Purpose |
 |----------|---------|
-| `PROJECT_CONTEXT.md.template` | Structured project context — fills AGENTS.md placeholders automatically |
+| `PROJECT_CONTEXT.md.template` | Structured project context — identity, stack, architecture, design decisions, status, and backlog; fills AGENTS.md placeholders automatically |
+| `README.md.template` | Reader-first README: About and How to use first, developer detail last, always with a GitHub repository link |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
+| `WORKFLOW_PROMPT.dev.md.template` | Development-mode workflow prompt (8 phases: plan → branch → implement → test → PR → review/merge → release → cleanup) |
 | `Dockerfile.template` | Dev image definition for projects that want a containerized dev environment |
-| `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, infra services commented out |
-| `scripts/resolve-gh-token.sh` | Resolves `GH_TOKEN` or `GITHUB_TOKEN` for the container without echoing values |
+| `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, mounts gh/opencode config read-only, no docker socket |
+| `mise.toml.template` | Toolchain pins shared by host and dev image |
+| `.dockerignore.template` | Keeps VCS/agent/memory artifacts out of the dev image |
+| `scripts/resolve-gh-token.sh` | Standalone helper (not wired by Dockerfile/compose templates) to resolve `GH_TOKEN`/`GITHUB_TOKEN` — validates with a bounded probe, falls back to the `gh` credential store, never echoes values |
+| `scripts/dev-entrypoint.sh.template` | Sandbox entrypoint: starts the dev command (fast reload) when code exists, sleeps for shell access otherwise |
+| `scripts/open-in-sandbox.sh.template` | Interactive shell inside the sandbox (brings the stack up first) |
+| `scripts/ensure-sandbox-running.sh.template` | Brings the sandbox up without gratuitous rebuilds |
+| `scripts/setup-host-tools.sh.template` | Host bootstrap: mise install + gh auth + toolchain from mise.toml |
+| `scripts/dev-sandbox-rc.sh.template` | `[SANDBOX]` prompt badge and terminal title inside the container |
+| `scripts/screenshots.mjs.template` | Playwright harness for reproducible README screenshots (fail-loud guards, both themes, `SCREENSHOTS_DIR` override) |
+| `docs/screenshots/README.md.template` | Screenshot regeneration guide, including the missing-fonts → blank-image gotcha |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
-| `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual) |
-| `.opencode/instructions/*.template` | Workflow and testing conventions |
-| `.github/workflows/ci.yml.template` | CI pipeline with label-gating |
+| `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual, tester) |
+| `.opencode/instructions/*.template` | Workflow, testing, and memory conventions |
+| `.opencode/skills/*.template` | Skills (github-workflow command cookbook) |
+| `.github/workflows/ci.yml.template` | Release-only CI (dev → main) |
+| `.github/workflows/ci.node.yml.template` | Node component CI (release-only) |
+| `.github/workflows/ci.go.yml.template` | Go component CI (release-only) |
+| `.github/workflows/ci.python.yml.template` | Python component CI (release-only) |
+| `.github/workflows/ci.flutter.yml.template` | Flutter component CI (release-only) |
+| `.github/workflows/ci.rust.yml.template` | Rust component CI (release-only) |
+| `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
 | `.github/pull_request_template.md.template` | PR template |
 | `.gitignore.template` | Comprehensive gitignore |
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
+| `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
+| `components/makefile.component-*` | Per-component Makefile stubs |
 
 ## Placeholders
 
@@ -85,6 +122,9 @@ template without filling these produces a valid-looking but silent no-op.
 | Placeholder | Appears in | Set to |
 |-------------|-----------|--------|
 | `<project-name>` | `PROJECT_CONTEXT.md.template` | Your project's name |
+| `<decision>`, `<why>` | `PROJECT_CONTEXT.md.template` | A settled design decision and the reason it was made |
+| `<done>`, `<in-progress>`, `<next-task>`, `<following-task>` | `PROJECT_CONTEXT.md.template` | Status and backlog entries (backlog listed in build order) |
+| `<github-repo-url>` | `README.md.template`, `PROJECT_CONTEXT.md.template`, `AGENTS.md.template` | Your repository URL (e.g. `https://github.com/you/your-project`) |
 | `<backend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Backend path (e.g. `backend`) |
 | `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Frontend path (e.g. `frontend`) |
 | `<entry-point>` | `ci.yml.template` | Backend entry module (e.g. `main.py`) |
@@ -96,13 +136,13 @@ template without filling these produces a valid-looking but silent no-op.
 | `<base-image>` | `Dockerfile.template` | Base image for your stack (e.g. `node:20-slim`, `python:3.12-slim`) |
 | `<install-command>` | `Dockerfile.template` | Dependency install command run at image build time |
 | `<sys-packages>` | `Dockerfile.template` | OS packages your project needs (commented out by default) |
-| `<host-port>`, `<container-port>` | `docker-compose.yml.template` | Ports to publish from the dev container |
+| `<host-port>`, `<container-port>` | `docker-compose.yml.template` | Ports to publish from the dev container; the host side is overridable via `HOST_PORT` so two sandboxes can run at once |
 | `<version>` | `docker-compose.yml.template` | Image tag for any infra service you enable |
 
 Verify nothing is left before committing:
 
 ```bash
-grep -rn '<[a-z-]*-[a-z-]*>' templates/ | grep -v '\.template:.*#'
+grep -rn '<[a-z][a-z0-9-]*>' templates/ 2>/dev/null | grep -v node_modules | grep -v '\.template:.*#'
 ```
 
 ### Copying templates

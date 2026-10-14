@@ -1,0 +1,61 @@
+name: CI (Go)
+
+# Go CI for a <component-directory> module. Standard toolchain only:
+# gofmt, go vet, go test, go build -- no third-party linters, so it runs on any
+# Go project unchanged. `go.sum` is the lockfile; `go` downloads exactly what it
+# pins, so there is no separate locked-install step to get wrong.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '<component-directory>/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: <component-directory>
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # `go-version-file` keeps CI and local development on the same
+          # toolchain. Pin the version in go.mod, not in two places.
+          go-version-file: '<component-directory>/go.mod'
+          cache: true
+
+      - name: Check formatting
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "The following files are not gofmt-clean:"
+            echo "$out"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: go build ./...
+
+# A `paths:` filter that the change does not touch means this workflow does not
+# trigger at all, and a triggered run whose jobs are all gated out reports
+# `skipped`, not `passed`. Skipped is not passed: run `make check` locally
+# before relying on CI.

@@ -1,0 +1,153 @@
+<!--
+  README template — fill me in; don't write from scratch.
+
+  This is the reader's first look at the project. Write for the READER, not the
+  developer: someone should understand what this is and how to use it WITHOUT
+  opening the source. Ship only the essential implementation surface; the code
+  is the detailed version.
+
+  Rules
+  - Order matters. About and How to use come before anything developer-facing.
+    Developer detail ("How to develop") goes last.
+  - Keep the Table of contents in sync with the `##` headings. GitHub slugs are
+    lowercase, spaces become dashes, punctuation is dropped. A dead anchor is
+    worse than no TOC.
+  - Delete optional sections (marked "optional") rather than leaving
+    placeholders. Replace every <angle-bracket> value.
+  - Always keep the Repository section and the badge links: a reader should
+    always be one click from the source.
+  - Screenshots are captured with `make screenshots` — see docs/screenshots/.
+
+  Strip everything from here to the closing marker before committing.
+-->
+
+<h1 align="center">
+  <img src="docs/screenshots/logo.svg" width="56" alt="<project-name> logo">
+  <br>
+  <project-name>
+</h1>
+
+<p align="center"><one sentence: what this is and who it is for></p>
+
+<p align="center">
+  <a href="<github-repo-url>/actions/workflows/ci.yml"><img src="<github-repo-url>/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <img src="https://img.shields.io/badge/<stack>-<version>-informational" alt="<stack>">
+  <a href="<github-repo-url>/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-<license>-blue" alt="License"></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/00-overview-dark.png" width="880" alt="<project-name> overview">
+</p>
+
+---
+
+## Table of contents
+
+- [About](#about)
+- [How to use](#how-to-use)
+- [Screenshots](#screenshots)
+- [Architecture](#architecture)
+- [Repository](#repository)
+- [How to develop](#how-to-develop)
+- [Tech stack](#tech-stack)
+- [License](#license)
+
+## About
+
+<2-4 sentences. What the project is, the problem it solves, and who it is for.
+Write it so a reader who will never open the source still understands why it
+exists.>
+
+> **Status**: <e.g. "Educational project — not production-ready." or "MVP
+> complete." Delete this line once the state is obvious from the text.>
+
+## How to use
+
+<The end-user path. Numbered steps. Assume the reader knows nothing about the
+repo internals — no clone, no build, unless that is genuinely required. Link a
+hosted demo if there is one; state the Docker requirement if running locally
+needs it.>
+
+1. <step one — what the reader does>
+2. <step two>
+3. <step three>
+
+## Screenshots
+
+<One captioned image per capability, captured with `make screenshots`. Keep the
+set small and current; regenerate after UI changes. Prefer a table of
+image + caption so each image explains itself.>
+
+| | |
+|---|---|
+| ![<feature>](docs/screenshots/<name>-dark.png) | <what the reader is looking at> |
+
+## Architecture
+
+<A small high-level diagram of the main flow. Mermaid renders on GitHub. Enough
+to orient a reader, not a design document.>
+
+```mermaid
+flowchart LR
+  Client --> API --> Database
+```
+
+## Repository
+
+- **Source**: <github-repo-url>
+- **Issues & discussions**: <github-repo-url>/issues
+
+<!-- optional — delete if the project exposes no HTTP API
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health` | Liveness check |
+
+Full contract: `docs/openapi.yaml` (or `docs/api.md`).
+-->
+
+## How to develop
+
+### Prerequisites
+
+- <runtime and version, e.g. Go 1.22 / Node 20 / Docker>
+- `make` (all commands below are Make targets)
+- OpenCode — see `AGENTS.md`; upgrade it with `make opencode-upgrade`
+
+### Quick start
+
+```bash
+make dev-up      # start the dev environment
+make check       # run tests, lint, and build
+make dev-down    # stop
+```
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `make check` | tests + lint + build |
+| `make dev-up` | start the dev environment |
+| `make dev-shell` | shell inside the dev environment |
+| `make screenshots` | regenerate the README screenshots |
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Backend | <stack> |
+| Frontend | <stack> |
+| Data | <database / cache / queue> |
+
+<!-- optional — delete if this project was not AI-assisted
+## AI usage disclosure
+
+This project was built with an AI coding agent
+([opencode](https://opencode.ai)) making the code changes, guided and reviewed by
+a human maintainer.
+-->
+
+## License
+
+<License name>. See [LICENSE](LICENSE).

@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "instructions": ["AGENTS.md", "PROJECT_CONTEXT.md", ".opencode/instructions/*.md"],
+  "instructions": ["AGENTS.md", ".opencode/instructions/*.md"],
   "permission": {
     "read": {
       "*": "allow",

@@ -28,6 +28,20 @@ Read `AGENTS.md` for project-specific information including tech stack, architec
 - [ ] Code follows project conventions
 - [ ] Documentation is updated if needed
 
+## Verify before you report
+
+Every finding must be checked against the code, not recalled or inferred from
+the diff:
+
+- Open each file you cite and confirm the line number and content match what you
+  are about to report. A quote you did not actually read is a guess.
+- Reproduce the claim where you can — run the failing command, the test, the
+  linter. If you cannot, say the finding is **unverified** rather than asserting
+  it as fact.
+- Distinguish "this is a bug" from "this looks risky". State which one it is.
+- A clean review is only information if you say what you checked; report what
+  you examined so "no findings" is not silence.
+
 ## Rules
 
 - Do NOT edit any files

@@ -48,8 +48,8 @@
 ## Project Structure
 
 ```
-<backend-dir>/    # API and business logic
-<frontend-dir>/   # User interface
+<backend-directory>/    # API and business logic
+<frontend-directory>/   # User interface
 ```
 
 ## Development Commands
@@ -57,7 +57,7 @@
 ### Backend
 
 ```bash
-cd <backend-dir>
+cd <backend-directory>
 <package-manager> install    # Install dependencies
 <run-dev-command>            # Start dev server
 <run-migrations>             # Run database migrations
@@ -66,7 +66,7 @@ cd <backend-dir>
 ### Frontend
 
 ```bash
-cd <frontend-dir>
+cd <frontend-directory>
 npm install                  # Install dependencies
 npm run dev                  # Start dev server
 npm run build                # Build for production
@@ -87,16 +87,48 @@ docker compose logs -f       # View logs
 make check
 ```
 
-`Makefile.template` ships a `check` target that runs the backend tests plus the
-frontend lint and build. Prefer it over listing the commands separately: agents
-follow whatever `check` runs, so a check missing from it is a check nobody
-performs. Add every new check to that one target.
+`Makefile.template` ships a `check` target that delegates to each component's
+Makefile (via `check-local` fallback). Prefer it over listing commands separately:
+agents follow whatever `check` runs, so a check missing from it is a check nobody
+performs. Add every new check to the relevant component's `Makefile` or the
+top-level orchestration.
+
+### Screenshots (for the README)
+
+`scripts/screenshots.mjs` and `make screenshots` ship from day one, **even before
+the UI exists**, so README images are always reproducible — a project tour whose
+capture recipe lives only in session memory is lost the moment the machine
+changes.
+
+- Wire your pages into `ROUTES` in `scripts/screenshots.mjs`, then `make
+  screenshots` writes to `docs/screenshots/` (override with `SCREENSHOTS_DIR`).
+  Until configured it exits non-zero and lists what is missing.
+- One-time: `npx playwright install chromium --with-deps`.
+- The harness **fails loudly** rather than commit a bad image: it refuses a
+  capture that shows an error banner, a loading skeleton, a page error, or
+  almost no text.
+- Capture fonts are baked into the dev image — without fonts every glyph renders
+  blank. Details and the both-themes rule: `docs/screenshots/README.md`.
 
 ## Runtime Environment
 
 The AI agent (opencode) runs at the workspace root. A container is optional, not assumed.
 
 Install OpenCode and GitHub CLI as needed for your environment.
+
+### OpenCode lifecycle (host owns the binary)
+
+The dev sandbox does not install opencode itself — it bind-mounts the host
+binary read-only (`~/.opencode/bin/opencode → /usr/local/bin/opencode:ro`).
+Two consequences:
+
+- Upgrading opencode must happen **on the host**, not inside the container.
+  `make opencode-upgrade` does it (and `make opencode-version` prints the
+  current version). If that command is missing, install from
+  <https://opencode.ai/install>.
+- A *file* bind mount pins the inode, so a sandbox that is already running keeps
+  the old binary after an upgrade until it restarts. `make opencode-upgrade`
+  restarts a running `dev` container for you.
 
 ### What the agent CAN do
 
@@ -130,6 +162,7 @@ Backend reads from `<env-file-path>` (gitignored):
 - **Assignee**: `<your-github-username>` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
 - **GitHub credentials**: `GH_TOKEN` or `GITHUB_TOKEN` — either name works. Do not set either here: values belong in the host environment, and reach a container only through the runtime interpolation in `docker-compose.yml.template`. `workflow.md` names these variables, so whoever configures the project knows which ones to set.
 - **Model assignments**: an example, not a recommendation — `opencode.json` assigns `opencode/big-pickle` to `build` and `opencode/mimo-v2.6-flash-free` to `plan`. Change them to whatever your install offers; no prompt depends on which model an agent runs. Verify an id with `opencode models` first: a catalog entry on models.dev does not guarantee your installed build offers it, and an unresolvable id fails at spawn rather than at config load.
+- **Repository link**: the README always links to the GitHub repository (`<github-repo-url>`, from `PROJECT_CONTEXT.md`), and so does the running app — an "About" page or a footer — so a reader is always one click from the source. Every repository has one; do not omit it.
 - Linting: <linter name> for <which parts>
 - Testing: <test framework> for <which parts>
 - CI: GitHub Actions runs lint + build + test on `dev` → `main` PRs only — never on feature branch PRs or push to `dev`
@@ -249,6 +282,7 @@ Agent definitions live in `opencode.json` and `.opencode/agents/`:
 - **backend** (subagent): Implements `<backend-directory>` — edit scoped to that directory
 - **frontend** (subagent): Implements `<frontend-directory>` — edit scoped to that directory
 - **visual** (`mode: all`): Read-only image inspection — screenshots, contact sheets, video frames
+- **tester** (subagent): Writes and runs tests — edit scoped to test files, config, and fixtures
 
 `backend` and `frontend` ship as optional. Delete them, and their `task`
 permission entries, if your project is single-stack — a subagent whose edit scope
@@ -270,18 +304,25 @@ tool it cannot reach; keep the two in sync.
 ### Skills
 
 - Load relevant skills when working on specific domains (e.g., API design, Docker, GitHub workflow)
+- `github-workflow` ships in `.opencode/skills/github-workflow/SKILL.md` — the command cookbook for git, issues, and PRs. `workflow.md` remains the policy authority; the skill is the quick reference.
 
-### Session Memory (progress file)
+### Session Memory (4-tier)
 
-- At the START of every new chat: read `.opencode/progress.md` (if it exists) and
-  resume from its "Next action" — this is how long-running work survives between
-  sessions. If the file references an issue/branch/PR, continue that work unless
-  the user says otherwise.
-- During work: update the file after each milestone (issue created, branch
-  renamed, code done, tests run, PR opened, merged).
-- Keep it small: prune completed detail to one line; cap at ~80–100 lines;
-  never store secrets/tokens/credentials; it is gitignored and must never be
-  committed. `.gitignore` already lists it.
+- At the START of every new chat: read `.opencode/memory/global.md` then
+  `.opencode/memory/current.md` and resume from "Next action" — this is how
+  long-running work survives between sessions. If the state references an
+  issue/branch/PR, continue that work unless the user says otherwise.
+- At meaningful milestones (issue created, branch renamed, code done, tests
+  run, PR opened, merged) update `global.md`; update `current.md` after each
+  step and at session end rotate the oldest archive out so only 3 remain.
+- Durable, reusable lessons (a footgun, the command that works, a decision's
+  rationale) go to `lessons.md`; offload them there when `global.md` approaches
+  its cap rather than letting tracked work and lessons share one file.
+- Keep sizes bounded: `global.md` ≤ ~200 lines, `lessons.md` ≤ ~100 lines,
+  `current.md` ≤ ~100 lines, archive files ≤ ~50 lines each; never store
+  secrets/tokens/credentials.
+- The whole `.opencode/memory/` directory is gitignored and must never be
+  committed. Full rules: `.opencode/instructions/memory.md`.
 
 ### Rules for Agents
 
@@ -293,3 +334,18 @@ All workflow rules that agents must follow are documented in this file. When con
 - development commands (test, lint, build, format);
 - environment and secret-file rules;
 - any project-specific constraints or permissions.
+
+### CI triggers (read this before claiming a change is verified)
+
+CI runs on release PRs (`dev` → `main`) and manual dispatch — never on a
+feature-branch push. Two things can make a run verify nothing:
+
+- a `paths:` filter that the change does not touch means the workflow does not
+  trigger at all; and
+- a job gated behind a label or `if:` condition comes back `skipped`, not
+  `passed`.
+
+**Skipped is not passed.** A triggered run whose jobs were all gated out, or a
+run that never happened, is not coverage. Do not describe a change as "CI
+passed" unless a run actually executed the job that covers it; if it did not,
+say the change is unverified and test it locally.

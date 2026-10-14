@@ -44,6 +44,48 @@ Use this workflow as the default process.
 
 Create or update only the project-specific configuration that is necessary. Prefer updating existing files over creating duplicates.
 
+### Repository preparation vs. implementation
+
+When the target project has no implementation yet — a fresh repository, or one
+holding only scaffolding — the job of this workflow is **preparation, not
+implementation**:
+
+1. fill `PROJECT_CONTEXT.md` from the user's brief;
+2. configure `AGENTS.md`, `opencode.json`, and `.opencode/` (agents, instructions, skills);
+3. add the `Makefile`, CI workflow, Dependabot, `CODEOWNERS`, and issue/PR templates;
+4. scaffold the README from `README.md.template` (user-first order: about and
+   how-to-use for the reader before developer detail) and the screenshot harness
+   — `scripts/screenshots.mjs`, the `make screenshots` target, and
+   `docs/screenshots/`. Both ship from day one, **before any UI exists**, so the
+   project knows screenshots will be needed and can always regenerate them;
+5. create the `dev` branch, the milestone, and the setup issue, then the setup branch;
+6. open the setup PR, merge it into `dev`, and close the issue;
+7. **stop.** Do not write application code.
+
+The application issues come next, in the build order recorded in
+`PROJECT_CONTEXT.md`, each with its own issue and branch. A setup pass that also
+implements is two changes wearing one PR, and it makes "is the workflow itself
+correct?" impossible to answer from the review.
+
+The one exception is a `go.mod`-or-equivalent manifest when a project's gate
+cannot run without it; add the manifest, not the feature.
+
+### Write the README for the reader
+
+Scaffold the project README from `README.md.template`; do not write it from
+scratch. Order it for the reader, not the developer:
+
+- **About** and **How to use** come first — what the project is, and how a user
+  uses it without opening the source. Ship only the essential implementation
+  surface; the code is the detailed version.
+- Developer detail (**How to develop**, commands, ports) comes last.
+- Keep the Table of contents in sync with the `##` headings — a dead anchor is
+  worse than no TOC.
+- Always fill the **Repository** section with the GitHub URL from
+  `PROJECT_CONTEXT.md`, and link the running app to it too (an About page or
+  footer), so a reader is one click from the source.
+- Delete the optional sections rather than leaving placeholders.
+
 ### Using PROJECT_CONTEXT.md
 
 If `PROJECT_CONTEXT.md` exists in the project root:
@@ -60,11 +102,17 @@ If `PROJECT_CONTEXT.md` exists in the project root:
 | "Architecture" | "Core Architecture" |
 | "Directory Layout" | "Project Structure" |
 | "Key Commands" | "Development Commands" |
+| "Topology" | "Development Commands" (component list) |
 | "Notes" | "Key Conventions" |
 
 3. Do not ask the user to re-provide information already in `PROJECT_CONTEXT.md`
 4. If `PROJECT_CONTEXT.md` is incomplete, fill gaps from codebase inspection
 5. If `PROJECT_CONTEXT.md` does not exist, infer project context from codebase inspection (existing behavior) and ask the user for any information that cannot be inferred
+
+**Design Decisions**, **Status**, and **Backlog** do not map to an `AGENTS.md`
+section — they shape *how* the agent works rather than *what the project is*:
+respect settled decisions (do not re-open them), do not re-do finished work, and
+create implementation issues in the recorded build order.
 
 ### Agent permissions (mandatory)
 
@@ -107,7 +155,25 @@ Project-specific configuration may include:
 
 Keep project-specific values separate from this reusable workflow.
 
-When using templates, adapt placeholders to actual project values. Replace `<backend-dir>`, `<package-manager>`, `<linter>`, and similar placeholders with actual values. Do not leave unreplaced placeholders in final files.
+### Adapt, do not copy
+
+Files reused from `engineering-workflow` are reused by **adapting** them, never by
+copying them verbatim:
+
+- replace every `<placeholder>` with a real value; leave none unreplaced;
+- delete the sections that do not apply — a repository with no UI drops the
+  frontend and visual-QA guidance rather than shipping instructions for code it
+  will never have;
+- replace example commands, directories, stack names, and branch slugs with the
+  project's own;
+- strip provenance that belongs to `engineering-workflow` itself — its
+  `CHANGELOG`, issue numbers, and rationale about the library. A copied changelog
+  is history about the library, not about the consumer project;
+- keep the reusable rules that do apply, unchanged in intent.
+
+A reused file that still carries another project's commands or history is a
+defect: it tells a future agent to run commands this project does not have, and it
+hides where the project's own rules are.
 
 When creating issues, assign to a milestone before work begins. Use `gh issue edit <number> --milestone "<name>"`. Track progress on the GitHub Milestones page.
 
@@ -167,6 +233,7 @@ If GitHub Actions are used:
 - update only affected workflows;
 - use Actions for CI, tests, linting, type checking, builds, releases, and other repository automation when appropriate;
 - investigate the cause of CI failures instead of weakening checks merely to make them pass;
+- treat a gate that cannot fail — a target that collects zero tests, a job that always skips — as unverified, not passed;
 - use branch-based CI: feature branches from `dev`, merge to `dev`, release PR from `dev` to `main`;
 - run CI **only** on `dev` → `main` PRs — never on feature branch PRs or push to `dev`;
 - require local testing for feature branches;
@@ -195,6 +262,7 @@ Find:
 - unclear instructions;
 - steps that caused wasted time;
 - CI failures that could be prevented;
+- gates that cannot fail — a test target that collects no tests, a job that always skips, an assertion with no possible failure;
 - setup steps that should move into the container dev environment;
 - tasks that should become scripts or GitHub Actions;
 - tasks that could safely use parallel agents;
@@ -276,7 +344,16 @@ Each changelog entry must include:
 - whether it is mandatory or conditional.
 
 Use the following format:
-## Phase 5: Harvest improvements back to engineering-workflow
+
+CHANGELOG
+
+- YYYY-MM-DD
+  Problem: <what was observed>
+  Improvement: <what changed>
+  Reusable reason: <why this applies beyond one project>
+  Requirement: <mandatory or conditional>
+
+## Harvest improvements back to engineering-workflow
 
 When a consumer project you just configured produces a reusable improvement to this workflow (a rule, a check, a script, or a guard that would have prevented the same mistake in any other project), open an issue in the `engineering-workflow` repository describing:
 
@@ -289,14 +366,6 @@ When a consumer project you just configured produces a reusable improvement to t
 Open the issue before closing out the consumer project's work, and if you actually port it, apply the change to `engineering-workflow` in the same spirit: apply to templates first, reference files second, then validate with `make check`. Improvements are not optional — if you notice a reusable fix, you are expected to capture it.
 
 Do not keep reusable improvements siloed in a single project.
-
-CHANGELOG
-
-- YYYY-MM-DD
-  Problem: <what was observed>
-  Improvement: <what changed>
-  Reusable reason: <why this applies beyond one project>
-  Requirement: <mandatory or conditional>
 
 ## Phase 6: Validate
 
@@ -323,6 +392,51 @@ Do not create a new global workflow prompt. Maintain and improve the existing ca
 
 CHANGELOG
 
+- 2026-10-14
+  Problem: `PROJECT_CONTEXT.md.template` captured what the project is — identity, stack, architecture, commands — but not **why** decisions were made, where the work currently stands, or what is queued next. Those answers lived only in people's heads or in commit history, so an agent re-litigated settled decisions and could not tell done from not-done; with no recorded build order, it had to guess the sequence for implementation issues.
+  Improvement: Added three sections to `PROJECT_CONTEXT.md.template` — **Design Decisions** (settled choices plus rationale, so they are not re-opened), **Status** (done vs. in progress, so finished work is not redone), and **Backlog** (what is next, in build order). Noted in `WORKFLOW_PROMPT.md` that these three sections shape how the agent works rather than mapping to an `AGENTS.md` section, and updated the README template and placeholder tables.
+  Reusable reason: Every project accumulates decisions whose rationale is invisible once the people who made them move on, and a fresh context file that records *why* — not just *what* — spares the next session from relitigating them. A recorded build order also keeps issue creation deterministic instead of guessed.
+  Requirement: conditional.
+- 2026-10-14
+  Problem: Three verification gaps the doctrine did not cover. Visual verification was only a `testing.md` section, never a step in the iteration workflow, so an agent could finish a UI-touching change without ever being told to look at it. There was no gate/baseline doctrine, so a newcomer on an inherited red suite "fixed" pre-existing failures inside an unrelated PR — making "is my change correct?" unanswerable from the diff — or adopted a gate that cannot fail (no tests collected, a job that always skips) and read it as green. And a test that truncates or drops tables acts on whatever `DATABASE_URL` points at, so a misconfigured run can wipe a real database.
+  Improvement: Made visual verification a step in `workflow.md`'s "4. Test" (conditional on a `visual` subagent, pointing at `testing.md` → "Visual checks") and added it to the dev-mode prompt's test phase. Added a "Gates and baselines" section to `testing.md` — do not fix pre-existing failures inside an unrelated PR, record a known-failing baseline, and treat a gate that cannot fail as unverified rather than passed. Added a "Destructive tests must assert the target database" subsection requiring the suite to assert the connected database's name before it destroys anything. Echoed the doctrine in `WORKFLOW_PROMPT.md` Phase 2 (CI) and Phase 3 (Find list). No validator change: the existing instruction-pair checks keep both tiers in sync.
+  Reusable reason: Each gap is silent in the same way — a green signal that proves nothing. A green suite does not mean the page renders, a red suite inherited from someone else is not yours to fix inside your PR, and a test that names no database will happily destroy the one it is pointed at. Making the visual look a workflow step (not a buried section) and asserting the destructive target are cheap rules that prevent expensive, hard-to-notice failures.
+  Requirement: mandatory.
+- 2026-10-14
+  Problem: Session memory was 3-tier (`global.md`, `current.md`, `archive/`). Durable lessons — a footgun that cost time, the command that actually works, a decision's rationale — had no home: they either bloated `global.md`, whose cap is meant for tracked work (issues, milestones, current task, decisions), or were lost when `current.md` was trimmed at session end. The archive is history, not a growing body of reusable lessons, so a lesson that did not fit the cap was simply dropped and rediscovered next session.
+  Improvement: Added `lessons.md` as a 4th memory tier — a bounded (≤ ~100 lines) store for durable, cross-session lessons — and a "Bounded offload" rule: when `global.md` approaches its cap, move the durable lessons it accumulated into `lessons.md` and keep only tracked work behind, pruning lessons the codebase or workflow now enforces. Updated `memory.md` and the "Session Memory" section of `AGENTS.md` in both tiers from "3-tier" to "4-tier". `.opencode/memory/` was already gitignored wholesale, so `lessons.md` needed no new ignore entry and no validator change was required.
+  Reusable reason: A bounded working-memory file forces a choice between tracked work and durable lessons when it fills, and the lesson — being the less urgent of the two — is what gets deleted; the next session then relearns it. A separate capped tier keeps both small and makes "have I solved this before?" answerable without scanning history.
+  Requirement: conditional.
+- 2026-10-11
+  Problem: The library shipped CI workflows for generic, node, go, python, flutter, and mixed projects, and per-component Makefile stubs for go, node, python, flutter, and generic — but nothing for Rust. A Rust consumer had no `ci.rust.yml.template` and no `makefile.component-rust`, so its CI and `make check` wiring had to be hand-written, and the only Rust path was to copy another language's template and rewrite it. The gap stayed invisible because nothing enumerated the supported stacks, and `check_ci_claims_document_skipped` hardcoded its list of workflow files — so a newly added CI variant would not have been required to carry the "Skipped is not passed" warning at all.
+  Improvement: Added `templates/.github/workflows/ci.rust.yml.template` (rustfmt, clippy, test, build — every cargo command `--locked`) and `templates/components/makefile.component-rust`; declared both in the validator; extended `check_ci_template_uses_locked_installs` with a Rust branch requiring `--locked`; and replaced `check_ci_claims_document_skipped`'s hardcoded workflow list with a glob over `templates/.github/workflows/ci*.yml*`. Updated the README template table and the AGENTS.md structure and lockfile-row prose.
+  Reusable reason: A new stack belongs in the library the same way Go's does — the next Rust project copies a working CI instead of rewriting one. `--locked` is Rust's lockfile guarantee, the same failure mode `npm ci` and `uv sync --locked` prevent: an unlocked run resolves a dependency set nobody reviewed. Globbing the "skipped is not passed" targets closes the gap for every future CI variant, not just this one.
+  Requirement: mandatory.
+- 2026-10-10
+  Problem: `templates/docker-compose.yml.template` published the dev port as a bare `"<host-port>:<container-port>"`, and both shipped consumers resolved the host side to `8080`. Two dev sandboxes then collide: the second `dev` container cannot program its port mapping and can be left running with no network attachment at all. With no network, Docker falls back to copying the host's `/etc/resolv.conf` into the container — on a systemd-resolved host that is `127.0.0.53`, dead inside the container netns — so every DNS lookup fails and the in-container `opencode` TUI cannot reach the model API, retrying "Unable to connect" forever. Observed on `distributed-task-queue` while `distributed-key-value-store` held `8080`; the container showed `HostConfig.NetworkMode` set but `NetworkSettings.Networks = {}`.
+  Improvement: The dev service now publishes `"${HOST_PORT:-<host-port>}:<container-port>"`, so each project can pick a distinct host port without editing the file. Added a validator check that the published host port stays env-overridable (keeping both placeholders), a check-table row in `AGENTS.md`, and a README note on the `HOST_PORT` override.
+  Reusable reason: A literal host port is the collision twin of a run that never triggered — the first sandbox is fine and the failure only appears when a second runs, so nothing is there to notice it until an agent cannot reach the API. The guard ships with the template so a copied project is never handed a colliding literal in the first place.
+  Requirement: Mandatory.
+- 2026-10-10
+  Problem: The dev-sandbox image ran the container as `user: "${HOST_UID}:${HOST_GID}"` but baked no account or home for that uid, and the rc hook was wired only into root's shell files. The first consumer shell session greeted the user with `I have no name!@<cid>:/workspace$` and no `[SANDBOX]` badge: compose already passed `HOST_UID`/`HOST_GID` as build args, the Dockerfile never declared them, so they were silently dropped — no passwd entry for the runtime uid and no `/home/<user-name>` for `HOME` to point at. `docker compose exec dev bash` is an interactive *non-login* shell, so it reads only `$HOME/.bashrc` and never `/etc/profile.d/`, which is where the badge script sat. The source repo the template was harvested from (`ai-code-evaluation-platform`) creates `devuser` at build time and appends the rc hook to both root's and devuser's rc files; both details were lost in adaptation.
+  Improvement: Dockerfile template now declares `ARG HOST_UID`/`ARG HOST_GID` (after FROM), creates a `devuser` account matching that uid/gid with `--create-home --shell zsh` (conditional so a taken uid fails the build readably instead of producing a broken shell), sets `USER devuser`, adds `safe.directory /workspace`, and appends the rc sourcing hook to `/home/devuser/.{bashrc,zshrc,zprofile}` as well as root's; compose template points `HOME` and the ro mounts at `/home/devuser`; added a validator check that every compose build arg is declared `ARG` in the Dockerfile.
+  Reusable reason: Every consumer project sets `user:` to the host uid/gid but gets the account for free only if the Dockerfile consumes the build args — the failure is silent at build time and shows up only in the first interactive shell, so the guard must ship with the template (a copied project is never handed a name the reference never mentions). The non-login invokes the same lesson: a shell that never reads `/etc/profile.d/` needs the hook in its own rc files.
+  Requirement: Mandatory.
+- 2026-10-10
+  Problem: The dev-sandbox `Dockerfile.template` declared its build-time ARGs (`GH_CLI_VERSION`, `TARGETARCH`) before the first `FROM`. An ARG declared before FROM is in scope only for the FROM lines themselves — it expands empty in every instruction after FROM. The first consumer smoke test failed the image build at the gh download step with a 404: `${GH_CLI_VERSION}` was empty, so the URL became `/download//gh__linux_amd64.tar.gz`. No linter or config check caught it because nothing executed the build; the source repo the template was harvested from had the ARGs correctly placed after FROM, and that placement detail was lost in adaptation. The gh pin (v2.101.0) also predated v2.102.0, which fixes four security advisories.
+  Improvement: Declared `ARG GH_CLI_VERSION` / `ARG TARGETARCH` after the first FROM with a comment stating why; added a `gh --version` verification to the install layer; bumped the gh pin to v2.102.0 in the Dockerfile and mise templates; removed the obsolete `version: "3.9"` key from the compose template; added a validator check that re-declares every pre-FROM ARG after FROM.
+  Reusable reason: A build-time ARG before FROM is the silent-failure twin of a run that never triggered — nothing fails until a real build executes the layer, and on a remote/CI host that is exactly when a debugging session is most expensive. Every project that consumes the template inherits the empty-expansion bug, so the guard ships with the template instead of the fix being rediscovered per project.
+  Requirement: Mandatory.
+- 2026-10-10
+  Problem: The 2026-10-05 compose/devenv entry shipped a container solution but consumers still had no opinionated dev-sandbox story: what runs in the container, how the agent's GitHub credentials reach it, whether it can manage containers itself. Two consumer projects (`ai-document-platform`, `ai-code-evaluation-platform`) had each evolved the same answer independently — docker compose dev service, gh + opencode pre-configured inside, host config mounted read-only, tokens forwarded at runtime, fast reload — and their two implementations differed in exactly the ways the library would otherwise have to reconcile.
+  Improvement: Harvested a unified dev-sandbox template set — `WORKFLOW_PROMPT.dev.md.template` (development-mode prompt, 8 phases), `Dockerfile.template`, `docker-compose.yml.template` (topology-neutral, token forwarding, ro gh/opencode/gitconfig mounts, **no docker socket**), `mise.toml.template`, `.dockerignore.template`, and helper scripts (`dev-entrypoint.sh.template`, `open-in-sandbox.sh.template`, `ensure-sandbox-running.sh.template`, `setup-host-tools.sh.template`, `dev-sandbox-rc.sh.template`, `resolve-gh-token.sh` upgraded with a bounded probe and a `gh`-credential-store fallback for the `gh auth login` case where `GH_TOKEN`/`GITHUB_TOKEN` are blank). The "Skipped is not passed" doctrine is echoed in the dev prompt template.
+  Reusable reason: Every consumer with a dev environment hits the same four questions — what image, how the token gets in without being baked in, how the agent reads host config, and whether the container can nest docker. A default answer shipped once beats each project reinventing one of four variants.
+  Requirement: Conditional.
+- 2026-10-09
+  Problem: A second AI-agent project (`ai-document-platform`) had evolved six workflow patterns this library lacked: releasing `dev` → `main` with `--delete-branch` (which deletes the integration branch), CI docs/claims that do not distinguish a skipped run from a pass, no visual-QA doctrine, no `github-workflow` command-cookbook skill, a single-file `progress.md` instead of tiered session memory, and no scoped `tester` agent.
+  Improvement: Harvested all six — release-merge safety (never `--delete-branch` on a release, merge `main` back into `dev`, verify `dev` survived); "Skipped is not passed" in `AGENTS.md` and every workflow template; a visual-QA section in `testing.md` and a `visual` agent rewrite; the `github-workflow` skill shipped in both tiers; a 3-tier `.opencode/memory/` system replacing `progress.md`, now gitignored in both tiers; and a `tester` agent whose `edit` is scoped to test files. Added four validator checks (release merge, skipped-is-not-passed, skills-in-both-tiers, memory-gitignored) and strengthened the secret guard to resolve agent-level `edit` globs. Deliberate divergences from the source: `visual` stays read-only (no capture tooling) and no project-specific paths, ports, or stack names ship.
+  Reusable reason: Every pattern guards a failure that is otherwise silent — a release that deletes the branch everything targets, a green run that executed nothing, a skill advertised but never shipped, or per-machine memory committed to history. Porting them into the canonical library means each new project inherits the fix instead of rediscovering it.
+  Requirement: Conditional.
 - 2026-10-05
   Problem: This workflow library drew lessons from other AI-agent setups, but did not record its provenance, its deliberate exclusions, or its rationale for diverging. Without provenance, future maintainers cannot judge whether an observed change is a regression against a source of truth or a genuine improvement.
   Improvement: Recorded provenance (ported patterns from `ai-code-evaluation-platform` where applicable: secret-file enforcement + session memory (#22), CI hardening with pinned actions and lockfile enforcement (#26), explicit issue close on dev merge and linking-only Closes (#28); deliberately excluded: Docker/K8s/devspace tooling, `mise.toml`, and the stale `setup-uv@v7` action pin in favour of `v10`). Added an explicit "harvest improvements back to engineering-workflow" step to feed lessons learned back into the canonical templates.
