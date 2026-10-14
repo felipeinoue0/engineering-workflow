@@ -7,6 +7,26 @@
 - Mock external services when possible — never call third-party production APIs in tests
 - Aim for critical path coverage, not 100% line coverage
 
+### Gates and baselines
+
+A gate is only worth having if it can fail.
+
+- **Do not fix pre-existing failures inside an unrelated PR.** If the suite (or
+  `make check`) is already red when you start, your change is not the cause and
+  the fix is not the change you set out to make. Say so, and either fix it
+  forward on its own issue/branch or record it as a baseline below. Bundling an
+  unrelated repair into your PR makes "is my change correct?" unanswerable from
+  the diff.
+- **Record a known-failing baseline.** When you inherit a red suite, write down
+  which tests fail and why (a tracked issue, a TODO, the failing assertion) so
+  the next person does not re-investigate the same failures. A baseline turns
+  "the suite is red, I don't know why" into "these N are known-red".
+- **A gate that cannot fail is worse than no gate.** A test target that collects
+  zero tests, a CI job that always skips, or an assertion with no possible
+  failure manufactures false confidence: it reads green and proves nothing. If a
+  gate reports success without executing anything, treat it as **unverified**,
+  not as passed — a skipped run is not a passed run.
+
 ### Prerequisites / Services
 
 - If integration tests require external services (e.g., Postgres, Redis, message queues), start them before running the full suite (e.g., `docker compose up -d`).
@@ -33,6 +53,22 @@ backend/tests/
 - Test functions: `test_<description>`
 - Use fixtures from `conftest.py`
 - Mock external services with `unittest.mock` or equivalent
+
+#### Destructive tests must assert the target database
+
+A test that truncates, drops, or rewrites tables acts on whatever
+`DATABASE_URL` points at. Guard it:
+
+- before any destructive operation, assert the connected database's *name*
+  matches the test database (e.g. `SELECT current_database()` equals
+  `<project>_test`) and abort otherwise;
+- never point the destructive suite at a connection string that production also
+  uses without that assertion in front of it;
+- prefer a dedicated test database whose name cannot be confused for the real
+  one.
+
+This is the difference between a mistyped environment variable failing a run and
+it wiping a real database.
 
 ### Frontend (when applicable)
 

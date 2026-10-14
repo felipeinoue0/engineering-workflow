@@ -148,6 +148,12 @@ Post these comments automatically — no user prompting required:
 
 - Run all checks: `make check` (or project-specific commands in AGENTS.md)
 - Verify no regressions before pushing
+- If the change is user-visible and the project defines a `visual` subagent,
+  capture the affected screen(s) and have the `visual` subagent review them — in
+  both themes. A page can be visually broken (clipped text, overflowing
+  container, contrast failure, a dark theme that only works in light) while every
+  test is green. See `testing.md` → "Visual checks" for the cadence and which
+  artifact the change needs.
 - CI only validates on `dev` → `main` PRs — local testing is your gate
 
 ### 5. Push & PR (feature branch → dev)

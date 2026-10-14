@@ -25,6 +25,9 @@ git checkout -b <type>/<issue-number>-<slug>
 ## 4. Test
 - Run the local gate: `make check` (and any project-specific dev commands).
 - Verify no regressions. CI does not run on feature branches.
+- If the change is user-visible and a `visual` subagent is defined, capture the
+  affected screen(s) and have it review them — in both themes. See
+  `testing.md` → "Visual checks".
 - If using the dev sandbox: `make dev-up`, `make shell`, `make opencode` as appropriate.
 
 ## 5. Push & PR

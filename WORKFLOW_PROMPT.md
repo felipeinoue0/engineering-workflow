@@ -228,6 +228,7 @@ If GitHub Actions are used:
 - update only affected workflows;
 - use Actions for CI, tests, linting, type checking, builds, releases, and other repository automation when appropriate;
 - investigate the cause of CI failures instead of weakening checks merely to make them pass;
+- treat a gate that cannot fail — a target that collects zero tests, a job that always skips — as unverified, not passed;
 - use branch-based CI: feature branches from `dev`, merge to `dev`, release PR from `dev` to `main`;
 - run CI **only** on `dev` → `main` PRs — never on feature branch PRs or push to `dev`;
 - require local testing for feature branches;
@@ -256,6 +257,7 @@ Find:
 - unclear instructions;
 - steps that caused wasted time;
 - CI failures that could be prevented;
+- gates that cannot fail — a test target that collects no tests, a job that always skips, an assertion with no possible failure;
 - setup steps that should move into the container dev environment;
 - tasks that should become scripts or GitHub Actions;
 - tasks that could safely use parallel agents;
@@ -385,6 +387,11 @@ Do not create a new global workflow prompt. Maintain and improve the existing ca
 
 CHANGELOG
 
+- 2026-10-14
+  Problem: Three verification gaps the doctrine did not cover. Visual verification was only a `testing.md` section, never a step in the iteration workflow, so an agent could finish a UI-touching change without ever being told to look at it. There was no gate/baseline doctrine, so a newcomer on an inherited red suite "fixed" pre-existing failures inside an unrelated PR — making "is my change correct?" unanswerable from the diff — or adopted a gate that cannot fail (no tests collected, a job that always skips) and read it as green. And a test that truncates or drops tables acts on whatever `DATABASE_URL` points at, so a misconfigured run can wipe a real database.
+  Improvement: Made visual verification a step in `workflow.md`'s "4. Test" (conditional on a `visual` subagent, pointing at `testing.md` → "Visual checks") and added it to the dev-mode prompt's test phase. Added a "Gates and baselines" section to `testing.md` — do not fix pre-existing failures inside an unrelated PR, record a known-failing baseline, and treat a gate that cannot fail as unverified rather than passed. Added a "Destructive tests must assert the target database" subsection requiring the suite to assert the connected database's name before it destroys anything. Echoed the doctrine in `WORKFLOW_PROMPT.md` Phase 2 (CI) and Phase 3 (Find list). No validator change: the existing instruction-pair checks keep both tiers in sync.
+  Reusable reason: Each gap is silent in the same way — a green signal that proves nothing. A green suite does not mean the page renders, a red suite inherited from someone else is not yours to fix inside your PR, and a test that names no database will happily destroy the one it is pointed at. Making the visual look a workflow step (not a buried section) and asserting the destructive target are cheap rules that prevent expensive, hard-to-notice failures.
+  Requirement: mandatory.
 - 2026-10-14
   Problem: Session memory was 3-tier (`global.md`, `current.md`, `archive/`). Durable lessons — a footgun that cost time, the command that actually works, a decision's rationale — had no home: they either bloated `global.md`, whose cap is meant for tracked work (issues, milestones, current task, decisions), or were lost when `current.md` was trimmed at session end. The archive is history, not a growing body of reusable lessons, so a lesson that did not fit the cap was simply dropped and rediscovered next session.
   Improvement: Added `lessons.md` as a 4th memory tier — a bounded (≤ ~100 lines) store for durable, cross-session lessons — and a "Bounded offload" rule: when `global.md` approaches its cap, move the durable lessons it accumulated into `lessons.md` and keep only tracked work behind, pruning lessons the codebase or workflow now enforces. Updated `memory.md` and the "Session Memory" section of `AGENTS.md` in both tiers from "3-tier" to "4-tier". `.opencode/memory/` was already gitignored wholesale, so `lessons.md` needed no new ignore entry and no validator change was required.
