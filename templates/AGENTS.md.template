@@ -93,6 +93,23 @@ agents follow whatever `check` runs, so a check missing from it is a check nobod
 performs. Add every new check to the relevant component's `Makefile` or the
 top-level orchestration.
 
+### Screenshots (for the README)
+
+`scripts/screenshots.mjs` and `make screenshots` ship from day one, **even before
+the UI exists**, so README images are always reproducible — a project tour whose
+capture recipe lives only in session memory is lost the moment the machine
+changes.
+
+- Wire your pages into `ROUTES` in `scripts/screenshots.mjs`, then `make
+  screenshots` writes to `docs/screenshots/` (override with `SCREENSHOTS_DIR`).
+  Until configured it exits non-zero and lists what is missing.
+- One-time: `npx playwright install chromium --with-deps`.
+- The harness **fails loudly** rather than commit a bad image: it refuses a
+  capture that shows an error banner, a loading skeleton, a page error, or
+  almost no text.
+- Capture fonts are baked into the dev image — without fonts every glyph renders
+  blank. Details and the both-themes rule: `docs/screenshots/README.md`.
+
 ## Runtime Environment
 
 The AI agent (opencode) runs at the workspace root. A container is optional, not assumed.

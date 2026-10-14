@@ -175,6 +175,8 @@ GENERIC_TEMPLATES = {
     "templates/scripts/ensure-sandbox-running.sh.template",
     "templates/scripts/open-in-sandbox.sh.template",
     "templates/scripts/setup-host-tools.sh.template",
+    "templates/scripts/screenshots.mjs.template",
+    "templates/docs/screenshots/README.md.template",
 }
 
 # A placeholder in a reference file: <lowercase-hyphenated>. Deliberately does
@@ -1559,6 +1561,47 @@ def check_makefile_has_opencode_upgrade() -> list[str]:
     return failures
 
 
+def check_screenshot_harness_ships() -> list[str]:
+    """Every project must be able to regenerate its README screenshots.
+
+    Of the four projects built from these templates, two shipped a screenshot
+    tour whose capture recipe lived only in gitignored session memory and /tmp
+    scripts — lost the moment the sandbox reset. The harness must therefore ship
+    in the template, wired to a Make target, and keep its fail-loud guard (a
+    blank or error-state capture is never a usable image). A gutted harness that
+    silently writes empty PNGs is worse than none, because the failure is
+    invisible.
+    """
+    failures: list[str] = []
+
+    harness = ROOT / "templates/scripts/screenshots.mjs.template"
+    if not harness.exists():
+        failures.append("templates/scripts/screenshots.mjs.template: missing")
+    else:
+        text = harness.read_text()
+        if "SCREENSHOTS_DIR" not in text:
+            failures.append("templates/scripts/screenshots.mjs.template: no SCREENSHOTS_DIR override")
+        if "REFUSED to write" not in text:
+            failures.append(
+                "templates/scripts/screenshots.mjs.template: no fail-loud guard — "
+                "a harness that writes blank/error-state captures silently is worse than none"
+            )
+
+    docs = ROOT / "templates/docs/screenshots/README.md.template"
+    if not docs.exists():
+        failures.append("templates/docs/screenshots/README.md.template: missing regeneration guide")
+
+    makefile = ROOT / "templates/Makefile.template"
+    if not makefile.exists():
+        failures.append("templates/Makefile.template: missing")
+    elif not re.search(r"^screenshots:.*## ", makefile.read_text(), re.M):
+        failures.append(
+            "templates/Makefile.template: no `screenshots` target with a `##` help comment — "
+            "the harness ships but nothing runs it"
+        )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1588,6 +1631,7 @@ CHECKS = [
     ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
     ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
+    ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]

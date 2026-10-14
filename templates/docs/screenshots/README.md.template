@@ -1,0 +1,46 @@
+# Screenshots
+
+Images in this directory are referenced from the project README (the hero image
+and the feature tour). They are committed, not generated on the fly, so a
+visitor sees the project before running it.
+
+## Regenerate
+
+The harness ships from day one — even before the UI exists — so these images can
+always be reproduced. Configure it once, then capture whenever the UI changes.
+
+```bash
+# one-time: install the browser and its system libraries
+npx playwright install chromium --with-deps
+
+# start the app, then capture
+make dev-up
+make screenshots            # writes to docs/screenshots/
+```
+
+Override the target and port when needed:
+
+```bash
+BASE_URL=http://localhost:8080 SCREENSHOTS_DIR=../docs/screenshots make screenshots
+```
+
+The harness **refuses to write an image it cannot trust**: it fails loudly if a
+page shows an error banner, still shows a loading skeleton, logs a page error,
+or renders almost no text. A blank capture can never be committed silently.
+Wire your pages into `ROUTES` in `scripts/screenshots.mjs` first; until you do,
+`make screenshots` exits non-zero and tells you exactly what is missing.
+
+## Fonts
+
+A capture environment with **no fonts** renders glyphs as nothing: layout and
+colours still draw, so every PNG comes out looking like a blank console. The dev
+image installs capture fonts for this reason (the system-packages layer in the
+`Dockerfile`). If you capture on the host instead, install a basic font package
+yourself (e.g. `fonts-dejavu-core`) — the file size looked fine, the image did
+not.
+
+## Both themes
+
+The default capture set is dark **and** light (`SCREENSHOTS_THEMES`). A change
+verified in one theme only is unverified; see
+`.opencode/instructions/testing.md` → "Visual checks".

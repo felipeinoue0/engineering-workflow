@@ -53,9 +53,14 @@ implementation**:
 1. fill `PROJECT_CONTEXT.md` from the user's brief;
 2. configure `AGENTS.md`, `opencode.json`, and `.opencode/` (agents, instructions, skills);
 3. add the `Makefile`, CI workflow, Dependabot, `CODEOWNERS`, and issue/PR templates;
-4. create the `dev` branch, the milestone, and the setup issue, then the setup branch;
-5. open the setup PR, merge it into `dev`, and close the issue;
-6. **stop.** Do not write application code.
+4. scaffold the README from `README.md.template` (user-first order: about and
+   how-to-use for the reader before developer detail) and the screenshot harness
+   — `scripts/screenshots.mjs`, the `make screenshots` target, and
+   `docs/screenshots/`. Both ship from day one, **before any UI exists**, so the
+   project knows screenshots will be needed and can always regenerate them;
+5. create the `dev` branch, the milestone, and the setup issue, then the setup branch;
+6. open the setup PR, merge it into `dev`, and close the issue;
+7. **stop.** Do not write application code.
 
 The application issues come next, in the build order recorded in
 `PROJECT_CONTEXT.md`, each with its own issue and branch. A setup pass that also

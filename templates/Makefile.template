@@ -2,12 +2,16 @@
 
 COMPONENTS := <backend-directory> <frontend-directory>
 
-.PHONY: help check clean dev-up dev-down dev-shell dev-opencode dev-opencode-auto dev-log dev-build reset preflight opencode-version opencode-upgrade
+.PHONY: help check clean dev-up dev-down dev-shell dev-opencode dev-opencode-auto dev-log dev-build reset preflight opencode-version opencode-upgrade screenshots
 
 # Extra flags for the opencode invocation. `make opencode-auto` /
 # `make dev-opencode-auto` set this to --auto, which auto-approves permissions
 # that are not explicitly denied; the secret-file deny rules still apply.
 OPENCODE_ARGS ?=
+
+# README/docs screenshot harness. Ships from day one (see scripts/screenshots.mjs);
+# it refuses to write a blank or error-state capture.
+SCREENSHOTS_SCRIPT ?= scripts/screenshots.mjs
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
@@ -20,6 +24,10 @@ check: ## Run checks for all components
 
 check-local:
 	@if [ -f $(COMPONENT_DIR)/Makefile ]; then $(MAKE) -C $(COMPONENT_DIR) check; else echo "ERROR: No Makefile in $(COMPONENT_DIR). Create one or remove it from COMPONENTS."; exit 1; fi
+
+screenshots: ## Capture README screenshots into docs/screenshots/ (needs the app running + Playwright)
+	@command -v node >/dev/null 2>&1 || { echo "ERROR: node not found — the screenshot harness needs Node + Playwright (one-time: npx playwright install chromium --with-deps)" >&2; exit 1; }
+	@node $(SCREENSHOTS_SCRIPT)
 
 clean: ## Remove build and cache artifacts
 	@echo "cleaning"

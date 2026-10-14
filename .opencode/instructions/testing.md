@@ -93,6 +93,16 @@ Never report a visual conclusion the `visual` subagent has not actually
 returned; if a review fails or is rate-limited, say the state is unverified and
 retry in a smaller batch rather than carrying the claim forward.
 
+### README screenshots are not visual QA
+
+Do not confuse the two. **Visual QA** captures are throwaway: taken while you
+work, looked at, then discarded — they answer "is this change correct?". **README
+screenshots** are committed artifacts: a curated, seeded tour a reader sees
+before running anything, captured by `make screenshots` into `docs/screenshots/`.
+Keep the README set small, seeded, labelled, and current, and regenerate it when
+the UI changes. The harness and its fail-loud guards live in
+`docs/screenshots/README.md`.
+
 ### Cadence: targeted while you work, full once at the end
 
 Do **not** run the full audit for every change. It covers every route, and

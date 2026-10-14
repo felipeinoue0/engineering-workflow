@@ -22,10 +22,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     git \
     zsh \
+    fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
+
+# fonts-dejavu-core is deliberate: README screenshots are captured from inside
+# this image, and a capture environment with no fonts renders every glyph as
+# nothing — the PNGs come out blank/black while still looking like valid files.
+# See docs/screenshots/README.md.
 
 # Add stack-specific system packages as needed:
 # RUN apt-get update && apt-get install -y --no-install-recommends <sys-packages> && rm -rf /var/lib/apt/lists/*
+
+# Optional: bake the Playwright browser so `make screenshots` works inside the
+# sandbox with no extra setup (adds ~150 MB). Uncomment if you capture here:
+# ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# RUN npx --yes playwright install --with-deps chromium && chmod -R a+rX /opt/ms-playwright
 
 RUN if [ -z "$TARGETARCH" ]; then \
       case "$(uname -m)" in \
