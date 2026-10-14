@@ -111,7 +111,7 @@ The workflow follows a structured approach:
 | `.github/pull_request_template.md.template` | PR template |
 | `.gitignore.template` | Comprehensive gitignore |
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
-| `archetypes/*` | Starter folder archetypes (web-full, api-only, minimal) |
+| `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
 | `components/makefile.component-*` | Per-component Makefile stubs |
 
 ## Placeholders

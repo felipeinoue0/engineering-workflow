@@ -28,6 +28,7 @@ Closes #<issue-number>
 - [ ] Linting passes (`<lint-command>`)
 - [ ] Build succeeds (`<build-command>`)
 - [ ] Manual testing performed
+- [ ] If this PR is docs-only or touches nothing in the CI `paths:` filter, I verified locally — CI may not run at all, and a gated-out run is `skipped`, not `passed`
 
 ## Checklist
 

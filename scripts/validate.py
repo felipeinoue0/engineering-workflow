@@ -159,7 +159,8 @@ GENERIC_TEMPLATES = {
     "templates/.opencode/agents/reviewer.md.template",
     "templates/.opencode/agents/visual.md.template",
     "templates/.opencode/instructions/memory.md.template",
-    "templates/archetypes/api-only.md",
+    "templates/archetypes/ai.md",
+    "templates/archetypes/api-backend.md",
     "templates/archetypes/cli.md",
     "templates/archetypes/game-multiplayer-text.md",
     "templates/archetypes/game-single-player.md",
@@ -1604,6 +1605,48 @@ def check_screenshot_harness_ships() -> list[str]:
     return failures
 
 
+def check_documented_archetypes_match_shipped() -> list[str]:
+    """The archetype list in README.md and AGENTS.md must match the shipped files.
+
+    The list had drifted to "(web-full, api-only, minimal)" while the directory
+    held eight differently-named files — one name that does not exist and three
+    that do, omitted. Nothing compared the two, so the drift was silent. The same
+    comparison keeps GENERIC_TEMPLATES honest: a stale path there declares an
+    archetype that is not shipped and skips one that is.
+    """
+    failures: list[str] = []
+    shipped = sorted(p.stem for p in (ROOT / "templates/archetypes").glob("*.md"))
+    if not shipped:
+        return ["templates/archetypes/: no archetype files found"]
+
+    for doc in ("README.md", "AGENTS.md"):
+        path = ROOT / doc
+        if not path.exists():
+            failures.append(f"{doc}: missing")
+            continue
+        match = re.search(r"archetypes[^\n(]*\(([^)]*)\)", path.read_text())
+        if not match:
+            failures.append(f"{doc}: no `archetypes (...)` list to check — the shipped set is undocumented")
+            continue
+        listed = sorted(part.strip() for part in match.group(1).split(",") if part.strip())
+        if listed != shipped:
+            missing = sorted(set(shipped) - set(listed))
+            extra = sorted(set(listed) - set(shipped))
+            failures.append(
+                f"{doc}: archetype list does not match templates/archetypes/ "
+                f"(missing: {missing or 'none'}; not shipped: {extra or 'none'})"
+            )
+
+    declared = {p for p in GENERIC_TEMPLATES if "/archetypes/" in p}
+    expected = {f"templates/archetypes/{name}.md" for name in shipped}
+    if declared != expected:
+        failures.append(
+            f"GENERIC_TEMPLATES: archetype entries do not match the shipped files "
+            f"(missing: {sorted(expected - declared) or 'none'}; stale: {sorted(declared - expected) or 'none'})"
+        )
+    return failures
+
+
 README_REQUIRED_SECTIONS = [
     "About",
     "How to use",
@@ -1723,6 +1766,7 @@ CHECKS = [
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
+    ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]

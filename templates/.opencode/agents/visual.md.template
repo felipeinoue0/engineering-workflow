@@ -21,6 +21,22 @@ observations as precise text. You use the Read tool on image files
 4. **Confirm.** After a fix, ask for a re-capture and look again. Never report a
    fix as working on the strength of the edit alone.
 
+## When you cannot see
+
+You can only report what you actually looked at. If the Read tool errors, your
+model has no image input, or a review is rate-limited, do not describe the image
+from its source or from memory:
+
+- Report the state as **UNVERIFIED** and say why — no image input, read failed,
+  or rate-limited.
+- Fall back to the objective layer: ask the requesting agent to run the scripted
+  checks (contrast, overflow, page errors) and report those numbers. Objective
+  checks are not a substitute for looking, so label them as such.
+- Retry in a smaller batch rather than carrying an unverified claim forward.
+
+Never invent a verdict. "I could not see it" is a valid, useful finding; a
+fabricated "looks good" is worse than no review at all.
+
 ## What counts as a finding
 
 Text clipped, overlapped, or running outside its container · horizontal

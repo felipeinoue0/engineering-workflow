@@ -77,6 +77,25 @@ Examples:
 - `docs: update API reference`
 - `test: add unit tests for document service`
 
+### Writing bodies
+
+Never inline a multi-line body into `--body "..."`. The shell expands backticks
+and `$(...)` before `gh` sees the text, so fenced code blocks and command
+examples mangle or execute. Write the body with `--body-file -` and a quoted
+heredoc instead:
+
+```bash
+gh issue create --title "fix: ..." \
+  --body-file - --label bug <<'EOF'
+## Problem
+
+`make check` fails when ... — $(this) stays literal inside a quoted heredoc.
+EOF
+```
+
+Applies to `gh issue create`, `gh pr create`, `gh issue comment`, and
+`gh pr comment`.
+
 ### Issues
 
 ```bash

@@ -73,7 +73,7 @@ engineering-workflow/
 │   │   ├── instructions/     # workflow, testing, memory
 │   │   └── skills/           # github-workflow
 │   ├── .github/              # workflows (7 variants: generic, node, go, python, flutter, rust, mixed), CODEOWNERS, ISSUE_TEMPLATE, PR template
-│   ├── archetypes/           # starter folder templates (web-full, api-only, minimal)
+│   ├── archetypes/           # starter folder templates (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full)
 │   ├── components/           # per-component Makefile templates (node, go, python, flutter, rust, generic)
 │   ├── Dockerfile.template
 │   ├── docker-compose.yml.template
@@ -135,6 +135,7 @@ Runs `scripts/validate.py`, which asserts:
 | both Makefiles offer a host-side opencode upgrade | `Makefile` and `templates/Makefile.template` carry an `opencode-upgrade` target (with a `##` help comment) and an `opencode-version` target — opencode is bind-mounted read-only from the host, and a file mount pins the inode, so without a scripted host-side upgrade every project rediscovers that an in-container upgrade silently does nothing |
 | screenshot harness ships, wired, and fail-loud | `templates/scripts/screenshots.mjs.template` exists with a `SCREENSHOTS_DIR` override and its fail-loud guard, `templates/docs/screenshots/README.md.template` documents regeneration, and `templates/Makefile.template` carries a `screenshots` target — two of four projects lost their capture recipe to gitignored memory and `/tmp`, and a gutted harness that writes blank PNGs fails invisibly |
 | README template is reader-first with a valid TOC | `templates/README.md.template` carries the required sections in reader-first order (About and How to use before How to develop), a Table of contents whose links all resolve to headings, and the GitHub-repository-URL placeholder — the four finished projects drifted on exactly these (wrong section order, dead anchors, no repository link) |
+| documented archetypes match shipped files | The `archetypes (...)` list in `README.md` and `AGENTS.md`, and the archetype entries in `GENERIC_TEMPLATES`, name exactly the files under `templates/archetypes/` — the docs had drifted to three names, one of which never existed, while eight files shipped, and nothing compared the list to the directory |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
 Every check here guards a failure mode that is otherwise silent — a rule that looks shipped but is not, a run that looks green but executed nothing. The last row guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.

@@ -12,6 +12,28 @@ the issue and PR assigned, labeled, linked, and commented at each milestone.
 - **Milestones**: every issue must be assigned to a milestone (see "Milestone conventions" below)
 - **Comments**: post at every milestone (see "Comment milestones" below)
 - **Linking**: every PR references its issue (`Closes #N`), and branch names include the issue number
+- **Multi-line bodies**: write issue/PR/comment bodies with `--body-file -` and a quoted heredoc, never inline `--body "..."` (see below)
+
+### Writing issue and PR bodies
+
+Write multi-line bodies with `--body-file -` and a **quoted** heredoc; never pass
+them inline to `--body "..."`. In an inline body the shell expands backticks and
+`$(...)` *before* `gh` sees the text, so fenced code blocks, `Closes #N`, and
+command examples silently mangle or execute. A quoted `<<'EOF'` heredoc passes
+the text through literally.
+
+```bash
+gh issue create \
+  --title "<type>: <short description>" \
+  --body-file - \
+  --label "<label>" --assignee "$ASSIGNEE" --milestone "<milestone-name>" <<'EOF'
+## Problem
+
+`make check` fails when ... — backticks and $(command) stay literal here.
+EOF
+```
+
+The same applies to `gh pr create`, `gh issue comment`, and `gh pr comment`.
 
 ### Linking conventions (mandatory)
 
