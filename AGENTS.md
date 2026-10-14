@@ -58,7 +58,7 @@ engineering-workflow/
 │   ├── instructions/
 │   │   ├── workflow.md        # Standard iteration workflow
 │   │   ├── testing.md         # Testing requirements (incl. visual checks)
-│   │   └── memory.md          # 3-tier session memory rules
+│   │   └── memory.md          # 4-tier session memory rules
 │   └── skills/
 │       └── github-workflow/
 │           └── SKILL.md       # Git/issue/PR command cookbook
@@ -270,7 +270,7 @@ these three. `backend`, `frontend`, `visual`, and `tester` ship as templates und
 - Load relevant skills when working on specific domains (e.g., template design, GitHub workflow, OpenCode configuration)
 - `github-workflow` ships in both tiers — `.opencode/skills/github-workflow/SKILL.md` is this repo's copy, `templates/.opencode/skills/github-workflow/SKILL.md.template` is the copyable one. It is the command cookbook; `workflow.md` remains the policy authority.
 
-### Session Memory (3-tier)
+### Session Memory (4-tier)
 
 - At the START of every new chat: read `.opencode/memory/global.md` then
   `.opencode/memory/current.md` and resume from "Next action" — this is how
@@ -279,8 +279,12 @@ these three. `backend`, `frontend`, `visual`, and `tester` ship as templates und
 - At meaningful milestones (issue created, branch renamed, code done, tests
   run, PR opened, merged) update `global.md`; update `current.md` after each
   step and at session end rotate the oldest archive out so only 3 remain.
-- Keep sizes bounded: `global.md` ≤ ~200 lines, `current.md` ≤ ~100 lines,
-  archive files ≤ ~50 lines each; never store secrets/tokens/credentials.
+- Durable, reusable lessons (a footgun, the command that works, a decision's
+  rationale) go to `lessons.md`; offload them there when `global.md` approaches
+  its cap rather than letting tracked work and lessons share one file.
+- Keep sizes bounded: `global.md` ≤ ~200 lines, `lessons.md` ≤ ~100 lines,
+  `current.md` ≤ ~100 lines, archive files ≤ ~50 lines each; never store
+  secrets/tokens/credentials.
 - The whole `.opencode/memory/` directory is gitignored and must never be
   committed. Full rules: `.opencode/instructions/memory.md`.
 
