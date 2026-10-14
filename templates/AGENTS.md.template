@@ -99,6 +99,20 @@ The AI agent (opencode) runs at the workspace root. A container is optional, not
 
 Install OpenCode and GitHub CLI as needed for your environment.
 
+### OpenCode lifecycle (host owns the binary)
+
+The dev sandbox does not install opencode itself — it bind-mounts the host
+binary read-only (`~/.opencode/bin/opencode → /usr/local/bin/opencode:ro`).
+Two consequences:
+
+- Upgrading opencode must happen **on the host**, not inside the container.
+  `make opencode-upgrade` does it (and `make opencode-version` prints the
+  current version). If that command is missing, install from
+  <https://opencode.ai/install>.
+- A *file* bind mount pins the inode, so a sandbox that is already running keeps
+  the old binary after an upgrade until it restarts. `make opencode-upgrade`
+  restarts a running `dev` container for you.
+
 ### What the agent CAN do
 
 - Run backend commands (package manager, language runtime) if applicable

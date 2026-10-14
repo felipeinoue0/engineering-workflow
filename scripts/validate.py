@@ -1529,6 +1529,36 @@ def check_memory_directory_is_gitignored() -> list[str]:
     return failures
 
 
+def check_makefile_has_opencode_upgrade() -> list[str]:
+    """Both Makefiles must offer a host-side opencode upgrade path.
+
+    opencode is bind-mounted into the dev sandbox from the host read-only, so
+    it can only be upgraded on the host — and a file bind mount pins the inode,
+    so a running sandbox keeps the old binary until it restarts. Without a
+    documented, scripted target, every project rediscovers this (the four
+    completed projects did). The target must carry a `##` help comment, or
+    `make help` hides the one command a user needs to upgrade.
+    """
+    failures: list[str] = []
+    for rel in ("Makefile", "templates/Makefile.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        text = path.read_text()
+        if not re.search(r"^opencode-upgrade:", text, re.M):
+            failures.append(
+                f"{rel}: no `opencode-upgrade:` target — opencode is mounted read-only "
+                f"from the host, so there is otherwise no way to upgrade it"
+            )
+            continue
+        if not re.search(r"^opencode-upgrade:.*## ", text, re.M):
+            failures.append(f"{rel}: `opencode-upgrade` has no `##` help comment, so `make help` hides it")
+        if not re.search(r"^opencode-version:", text, re.M):
+            failures.append(f"{rel}: no `opencode-version:` target to report the installed version")
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1557,6 +1587,7 @@ CHECKS = [
     ("CI verification claims document that skipped is not passed", check_ci_claims_document_skipped),
     ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
     ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
+    ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]

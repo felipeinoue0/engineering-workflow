@@ -58,7 +58,7 @@ history is a defect.
 
 - [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Docker Compose template if your project runs its dev environment in a container
 - Git configured
-- OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs)
+- OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs). Upgrade it with `make opencode-upgrade` (the binary lives on the host and is mounted read-only into the dev sandbox, so it can only be upgraded there).
 
 ## 6-Phase Methodology
 
