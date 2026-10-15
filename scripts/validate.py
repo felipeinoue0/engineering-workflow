@@ -18,6 +18,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import re
+import subprocess
 import sys
 import os
 import glob
@@ -1885,6 +1886,62 @@ def check_instruction_pairs_are_complete() -> list[str]:
     return failures
 
 
+# Directory names that only ever hold generated output, and file suffixes that
+# are compiled/packaging by-products rather than source.
+ARTIFACT_DIRS = {
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "dist",
+    "dist-ssr",
+}
+ARTIFACT_SUFFIXES = (".pyc", ".pyo")
+
+
+def check_no_tracked_build_artifacts() -> list[str]:
+    """Generated build output must not be committed.
+
+    This repo shipped exactly this bug once (#34): `scripts/__pycache__` was
+    tracked, so bytecode made it into every clone and nothing failed. Ignore
+    rules stop the ordinary case but not `git add -f`, so this inspects the
+    tracked file list directly. It needs `git`; when that is unavailable the
+    check reports `skip` (returns None) rather than pretending to have run — a
+    scan that did not execute must not read as a pass.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "ls-files"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+    failures: list[str] = []
+    for rel in result.stdout.splitlines():
+        if not rel:
+            continue
+        parts = rel.split("/")
+        bad_dir = next(
+            (p for p in parts[:-1] if p in ARTIFACT_DIRS or p.endswith(".egg-info")),
+            None,
+        )
+        bad_suffix = next((s for s in ARTIFACT_SUFFIXES if parts[-1].endswith(s)), None)
+        if bad_dir or bad_suffix:
+            reason = f"`{bad_dir}/`" if bad_dir else f"`{bad_suffix}`"
+            failures.append(
+                f"{rel}: tracked build artifact ({reason}) — generated output belongs in a "
+                f"`.gitignore`, not the repository; `git add -f` is what defeats the ignore rule"
+            )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1917,6 +1974,7 @@ CHECKS = [
     ("instruction pairs are derived and complete", check_instruction_pairs_are_complete),
     ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
     ("env files are gitignored in both tiers", check_env_files_are_gitignored),
+    ("no build artifacts are tracked", check_no_tracked_build_artifacts),
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
