@@ -4,6 +4,10 @@ Destination: **v1.0** — a complete, production-ready template library that any
 can adopt in minutes. Every template is tested, every agent definition is tuned, and
 the workflow itself follows the dev→main pattern it teaches.
 
+> **v1.0 shipped 2026-10-14** (release PR #83). The section tables below are the
+> historical v1.0 plan; several C–F rows name draft branches that were never opened.
+> From `v1.1` on, the GitHub Milestones page is the authoritative tracker.
+
 > **Issue-first workflow (always).** Every change starts with an issue:
 > open/organize it, confirm it fits the roadmap milestone below, create the
 > branch for that issue, build, test, open a PR that closes the issue, and
@@ -73,8 +77,8 @@ the workflow itself follows the dev→main pattern it teaches.
 | Milestone | Status |
 |-----------|--------|
 | A — Foundation and Configuration | ✅ done (issues #1, #3, #5, #8, #10) |
-| B — Model Configuration and Workflow Adoption | ✅ done (issue #11, #36, PR #37) |
-| C — Template Quality and Consistency | pending |
-| D — Documentation and Onboarding | pending |
-| E — Workflow Refinement | pending |
-| F — v1.0 Release Polish | pending |
+| B — Model Configuration and Workflow Adoption | ✅ done (issues #11, #36, PR #37) |
+| C — Template Quality and Consistency | ✅ done — delivered under later issues (#40, #46, #48) |
+| D — Documentation and Onboarding | ✅ done — delivered under later issues (#44, #48, #75) |
+| E — Workflow Refinement | ✅ done — delivered under later issues (#46, #52, #78) |
+| F — v1.0 Release Polish | ✅ done — v1.0 released 2026-10-14 (PR #83) |
