@@ -45,6 +45,30 @@ def extract_active_yaml_block(text: str, marker: str) -> str:
             lines.append(line)
     return "\n".join(lines)
 
+
+def top_level_block(text: str, key: str) -> str | None:
+    """Return the indented body under a top-level YAML key, or None if absent.
+
+    Used for a workflow's `on:` block, where the indented keys (`pull_request`,
+    `push`) are what matter. A plain substring search would also match a `push:`
+    that appears inside a job step, so the block is bounded structurally: it
+    starts at the key's own line and stops at the next line that begins in
+    column zero.
+    """
+    body: list[str] = []
+    collecting = False
+    for line in text.splitlines():
+        if not collecting:
+            if re.match(rf"^{re.escape(key)}\s*$", line):
+                collecting = True
+            continue
+        if line and not line[0].isspace():
+            break
+        body.append(line)
+    if not collecting:
+        return None
+    return "\n".join(body)
+
 # --------------------------------------------------------------------------
 # Facts about this repository's layout. Two tiers on purpose:
 #
@@ -257,12 +281,25 @@ AGENT_CONFIGS = {
 # A reference file that documents a rule its template omits means every project
 # that copies the template gets *less* enforcement than this repo applies to
 # itself, which inverts the reference/template relationship.
-INSTRUCTION_PAIRS = {
-    ".opencode/instructions/workflow.md": "templates/.opencode/instructions/workflow.md.template",
-    ".opencode/instructions/testing.md": "templates/.opencode/instructions/testing.md.template",
-    ".opencode/instructions/memory.md": "templates/.opencode/instructions/memory.md.template",
-    ".opencode/skills/github-workflow/SKILL.md": "templates/.opencode/skills/github-workflow/SKILL.md.template",
-}
+#
+# Derived from disk rather than hardcoded: a hand-maintained map silently skips
+# a newly added instruction file, which is exactly how a rule ends up documented
+# in the reference and shipped nowhere. The reverse direction — an orphaned
+# `.template` with no reference — is covered by
+# `instruction pairs are derived and complete`.
+def discover_instruction_pairs() -> dict[str, str]:
+    pairs: dict[str, str] = {}
+    for path in sorted(ROOT.glob(".opencode/instructions/*.md")):
+        pairs[path.relative_to(ROOT).as_posix()] = (
+            f"templates/.opencode/instructions/{path.stem}.md.template"
+        )
+    for path in sorted(ROOT.glob(".opencode/skills/*/SKILL.md")):
+        name = path.parent.name
+        pairs[path.relative_to(ROOT).as_posix()] = f"templates/.opencode/skills/{name}/SKILL.md.template"
+    return pairs
+
+
+INSTRUCTION_PAIRS = discover_instruction_pairs()
 
 # --------------------------------------------------------------------------
 # The secret-file guard, resolved the way OpenCode resolves it.
@@ -1735,6 +1772,119 @@ def check_readme_template_is_reader_first() -> list[str]:
     return failures
 
 
+def check_shipped_ci_triggers_are_release_only() -> list[str]:
+    """Shipped CI must fire on release PRs only, never on a feature push.
+
+    This repo's model is release-only: feature branches are gated by local
+    `make check`, and the workflows run on a `dev` → `main` PR. A template that
+    also triggers on `push:` looks identical in a diff and quietly spends CI
+    minutes on every branch of every project that copies it — the run is real,
+    so nothing reads as broken. The `on:` block is read structurally, because a
+    substring search would also match a `push:` inside a job step.
+    """
+    failures: list[str] = []
+    files = sorted(glob.glob("templates/.github/workflows/*.yml*"))
+    if not files:
+        return ["templates/.github/workflows/: no workflow templates found — this check would pass on anything"]
+    for rel in files:
+        on_block = top_level_block((ROOT / rel).read_text(), "on:")
+        if on_block is None:
+            failures.append(f"{rel}: no top-level `on:` trigger block")
+            continue
+        if re.search(r"(?m)^\s+push:", on_block):
+            failures.append(
+                f"{rel}: triggers on `push:` — CI is release-only here, so a push trigger "
+                f"runs it on every feature branch instead of only on the PR to main"
+            )
+        if not re.search(r"(?m)^\s+pull_request:", on_block):
+            failures.append(f"{rel}: no `pull_request:` trigger — CI must run on the release PR to `main`")
+        elif not re.search(r"(?m)^\s+branches:\s*\[?\s*main\b", on_block):
+            failures.append(
+                f"{rel}: `pull_request:` does not target `branches: [main]` — "
+                f"CI would run on feature PRs too"
+            )
+        if not re.search(r"(?m)^\s+workflow_dispatch:", on_block):
+            failures.append(
+                f"{rel}: no `workflow_dispatch:` trigger — the release run could not be started by hand"
+            )
+    return failures
+
+
+def check_shipped_workflows_declare_permissions() -> list[str]:
+    """Every shipped workflow must declare a top-level `permissions:` block.
+
+    Without one, a job runs with the repository's default token permissions,
+    which are broader than these jobs need: a step that runs dependency or
+    third-party code inherits write access nothing asked for. GitHub does not
+    require the declaration, so nothing fails when it is dropped.
+    """
+    failures: list[str] = []
+    files = sorted(glob.glob("templates/.github/workflows/*.yml*"))
+    if not files:
+        return ["templates/.github/workflows/: no workflow templates found — this check would pass on anything"]
+    for rel in files:
+        if not re.search(r"(?m)^permissions:", (ROOT / rel).read_text()):
+            failures.append(
+                f"{rel}: no top-level `permissions:` block — the workflow inherits the default "
+                f"token instead of declaring the least privilege its jobs need"
+            )
+    return failures
+
+
+def check_env_files_are_gitignored() -> list[str]:
+    """Secrets files must be ignored in both tiers, and the example re-included.
+
+    A committed `.env` is the one mistake git does not let you take back: the
+    value stays in history after the file is deleted. The example file must stay
+    re-included — without `!.env.example`, the `.env.*` rule would ignore it too,
+    and the placeholder a project is meant to start from would silently stop
+    being tracked.
+    """
+    failures: list[str] = []
+    for rel in (".gitignore", "templates/.gitignore.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        lines = {line.strip() for line in path.read_text().splitlines()}
+        for pattern in (".env", ".env.*", ".envrc"):
+            if pattern not in lines:
+                failures.append(f"{rel}: does not ignore `{pattern}` — a real secret file would be committed")
+        if "!.env.example" not in lines:
+            failures.append(
+                f"{rel}: does not re-include `!.env.example` — the `.env.*` rule would ignore the "
+                f"placeholder file a project is meant to copy"
+            )
+    return failures
+
+
+def check_instruction_pairs_are_complete() -> list[str]:
+    """Every reference instruction must pair, and no template may be orphaned.
+
+    `INSTRUCTION_PAIRS` is derived from disk, so the reference → template
+    direction is covered automatically and a missing counterpart is reported by
+    the parity check. This check covers the other direction: a `.template` with
+    no reference is a copyable file nothing here validates, and it would ship
+    unchanged to every project that copies it. It fails loud when no instruction
+    files exist at all, so a broken glob cannot make it pass on anything.
+    """
+    failures: list[str] = []
+    if not INSTRUCTION_PAIRS:
+        return [
+            "no instruction or skill files found under .opencode/ — discovery is broken, "
+            "so the parity checks would pass on anything"
+        ]
+    for path in sorted(ROOT.glob("templates/.opencode/instructions/*.md.template")):
+        name = path.name[: -len(".md.template")]
+        reference = f".opencode/instructions/{name}.md"
+        if not (ROOT / reference).exists():
+            failures.append(
+                f"{path.relative_to(ROOT).as_posix()}: no reference at {reference} — "
+                f"a copyable instruction nothing here validates"
+            )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1748,6 +1898,8 @@ CHECKS = [
     ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),
     ("shipped CI installs from lockfiles", check_ci_template_uses_locked_installs),
     ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
+    ("shipped CI triggers only on release PRs to main", check_shipped_ci_triggers_are_release_only),
+    ("shipped workflows declare a permissions block", check_shipped_workflows_declare_permissions),
     (".opencode/.gitignore is not self-ignored", check_opencode_gitignore_not_self_ignored),
     ("dependabot targets dev, not the default branch", check_dependabot_targets_dev),
     ("no devcontainer artifacts ship", check_no_devcontainer_artifacts),
@@ -1762,7 +1914,9 @@ CHECKS = [
     ("release merge never deletes the integration branch", check_release_merge_preserves_dev),
     ("CI verification claims document that skipped is not passed", check_ci_claims_document_skipped),
     ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
+    ("instruction pairs are derived and complete", check_instruction_pairs_are_complete),
     ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
+    ("env files are gitignored in both tiers", check_env_files_are_gitignored),
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
