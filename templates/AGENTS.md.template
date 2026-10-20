@@ -76,10 +76,37 @@ npm run lint                 # Lint code
 ### Docker Compose (optional)
 
 ```bash
-docker compose up -d         # Start services (if defined)
+docker compose up            # Start the project — no host prerequisites (any OS)
 docker compose down          # Stop services
 docker compose logs -f       # View logs
 ```
+
+`docker compose up` is the demo path and works on Linux, macOS and Windows with
+nothing installed but Docker: every host-derived value has an inline default and
+the host-only agent mounts live in `docker-compose.agent.yml`, which this command
+does not load.
+
+### Platforms (Linux / macOS / WSL2 / Windows)
+
+The Makefile targets POSIX hosts. On native Windows, where `make` runs under
+`cmd.exe`/PowerShell, use the cross-platform launcher instead — it maps the same
+targets onto the same Compose files:
+
+```powershell
+python scripts/dev-up.py dev-up      # or: .\scripts\dev-up.ps1 dev-up
+```
+
+Rules that differ per platform:
+
+- **Starting the project never requires opencode.** The agent layer is optional
+  so `dev-up` works everywhere. Only the agent-specific targets need it.
+- **The in-container agent needs a *Linux* opencode binary.** The entry points
+  check the binary's ELF magic and, on a macOS/Windows install, simply omit the
+  agent overlay rather than mounting a binary that cannot execute. Run
+  `opencode` on the host there.
+- **Line endings are pinned LF** by `.gitattributes`, because the bind-mounted
+  scripts are parsed by bash inside the Linux container. A Windows checkout with
+  `core.autocrlf=true` otherwise fails with `/bin/bash^M: bad interpreter`.
 
 ### Run All Checks
 

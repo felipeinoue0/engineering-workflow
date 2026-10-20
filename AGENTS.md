@@ -76,10 +76,12 @@ engineering-workflow/
 │   ├── archetypes/           # starter folder templates (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full)
 │   ├── components/           # per-component Makefile templates (node, go, python, flutter, rust, generic)
 │   ├── Dockerfile.template
-│   ├── docker-compose.yml.template
+│   ├── docker-compose.yml.template      # demo path: works with `docker compose up` on any OS
+│   ├── docker-compose.agent.yml.template # optional overlay: host-only agent mounts
 │   ├── mise.toml.template    # toolchain pins (host + dev image)
 │   ├── .dockerignore.template
-│   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc)
+│   ├── .gitattributes.template # pins LF so bind-mounted scripts parse in the Linux container
+│   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc), dev-up.py + dev-up.ps1 (native Windows)
 │   ├── .gitignore.template
 │   └── dependabot.yml.template
 └── .github/                  # GitHub config for THIS repo
@@ -141,6 +143,12 @@ Runs `scripts/validate.py`, which asserts:
 | env files are gitignored in both tiers | `.gitignore` and `templates/.gitignore.template` ignore `.env`, `.env.*`, and `.envrc`, and re-include `!.env.example` — a committed secrets file stays in history after deletion, and a missing re-include silently stops tracking the placeholder a project copies |
 | instruction pairs are derived and complete | `INSTRUCTION_PAIRS` is discovered from disk (every `.opencode/instructions/*.md` and `.opencode/skills/*/SKILL.md`), so a new file is covered by the parity checks the moment it exists, and an orphaned template with no reference is reported — a hand-maintained map silently skips new files |
 | no build artifacts are tracked | `git ls-files` carries no build-artifact path (`__pycache__`, `node_modules`, `.pytest_cache`, `.venv`, `dist`, `.egg-info`, …) or bytecode suffix (`.pyc`, `.pyo`) — this repo tracked `scripts/__pycache__` once (#34), and `git add -f` defeats the ignore rule, so the tracked list is the only thing that settles it. Reports `skip` if `git` is unavailable |
+| base compose runs on any OS | `docker-compose.yml.template` defaults `HOST_UID`/`HOST_GID` inline, invokes the entrypoint through `/bin/bash`, and carries no host-only mount — a missing bind-mount source is fatal on Windows, and an exec-bit invocation fails there because a bind mount does not preserve it, so one absent `~/.config/gh` or one direct `./script` would break the single command this file exists to support |
+| agent overlay carries every host-only mount | `docker-compose.agent.yml.template` mounts every host path the base file dropped (`.config/gh`, `.opencode`, `.config/opencode`, `.gitconfig`) — splitting the mounts out only works if the overlay supplies them, and a mount that vanishes from both is an agent that starts silently without credentials |
+| cross-platform launcher ships for native Windows | `dev-up.py.template` exists, detects Linux binaries by ELF magic, and references the agent overlay; `dev-up.ps1.template` references it. Native Windows has no POSIX shell, so the Makefile cannot serve it, and mounting a macOS/Windows binary would fail later with `exec format error` instead of at the preflight |
+| line endings are pinned and self-detected | Both `.gitattributes` files force LF, and the entrypoint's CRLF guard precedes the `set -euo pipefail` it protects, is tagged line by line, and is preceded by nothing but comments — `.gitattributes` only applies when git *writes* a file, so a stale tree keeps CRLF while `git status` stays clean, and bash cannot parse a command line ending in `\r` |
+| agent gate never blocks sandbox startup | `dev-up` depends on `preflight` only, `preflight` contains no `test -x`, and only `dev-opencode` requires the Linux binary — the regression this guards is a startup gate on an opencode binary that cannot exist on Windows or macOS, which made `make dev-up` fail there while looking like a missing dependency |
+| README template documents per-platform commands | `templates/README.md.template` names WSL2, the `dev-up.py` launcher, the OS-independent `docker compose up` path, and the `git reset --hard` CRLF remedy, with a Troubleshooting TOC entry — without it a Windows or macOS reader follows the POSIX quick start, hits a `make` error, and has no documented alternative |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
 Every check here guards a failure mode that is otherwise silent — a rule that looks shipped but is not, a run that looks green but executed nothing. The last row guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.

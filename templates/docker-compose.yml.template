@@ -1,4 +1,16 @@
-# Dev sandbox compose file
+# Dev sandbox compose file — the demo/portfolio entry point.
+#
+# `docker compose up` works on this file alone, on any OS, with **no host-side
+# prerequisites beyond Docker itself**: no Make, no Python, no opencode, no gh.
+# Every host-derived value below has an inline default, so nothing has to be
+# exported first.
+#
+# Host-only mounts (the gh/opencode config dirs, `~/.gitconfig`) deliberately do
+# NOT live here. Compose treats a missing bind-mount source as fatal on Windows
+# and creates a root-owned directory for it on Linux, so a single absent
+# `~/.config/gh` would break the one command this file exists to support. They
+# live in `docker-compose.agent.yml`, merged only by the developer entry points
+# and only when the host can actually provide them (#91).
 
 name: <project-name>
 
@@ -10,10 +22,19 @@ services:
       args:
         HOST_UID: ${HOST_UID:-1000}
         HOST_GID: ${HOST_GID:-1000}
+    # Host identity defaults to UID/GID 1000, which is correct for Docker
+    # Desktop (macOS/Windows virtualise bind-mount ownership). A Linux user
+    # whose uid differs overrides it: `HOST_UID="$(id -u)" docker compose up`.
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     extra_hosts:
+      # Docker Desktop injects this name itself; plain Linux Docker does not,
+      # so it is declared for both.
       - "host.docker.internal:host-gateway"
-    command: ["./scripts/dev-entrypoint.sh"]
+    # Invoked through bash rather than executed directly: a Windows checkout
+    # does not preserve the executable bit through a bind mount, so running the
+    # path itself fails with "Permission denied". This also makes the LF policy
+    # in .gitattributes a redundancy rather than a hard requirement here.
+    command: ["/bin/bash", "/workspace/scripts/dev-entrypoint.sh"]
     ports:
       # Host port only; the container port is fixed. The host side is overridable
       # per project via HOST_PORT so two dev sandboxes can run at once — two
@@ -24,12 +45,14 @@ services:
       - GH_TOKEN=${GH_TOKEN:-}
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
       - HOME=/home/devuser
+      # Forwarded so the entrypoint can probe ownership and the compose
+      # interpolation above has something to fall back to.
+      - HOST_UID=${HOST_UID:-1000}
+      - HOST_GID=${HOST_GID:-1000}
     volumes:
+      # The workspace bind mount is the only mount in this file: it exists on
+      # every platform and needs no host setup.
       - .:/workspace:cached
-      - ${HOST_HOME:-${HOME}}/.config/gh:/home/devuser/.config/gh:ro
-      - ${HOST_HOME:-${HOME}}/.opencode/bin/opencode:/usr/local/bin/opencode:ro
-      - ${HOST_HOME:-${HOME}}/.config/opencode:/home/devuser/.config/opencode:ro
-      - ${HOST_HOME:-${HOME}}/.gitconfig:/home/devuser/.gitconfig:ro
     tty: true
     stdin_open: true
 

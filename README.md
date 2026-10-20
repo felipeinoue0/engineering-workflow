@@ -84,11 +84,15 @@ The workflow follows a structured approach:
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
 | `WORKFLOW_PROMPT.dev.md.template` | Development-mode workflow prompt (8 phases: plan → branch → implement → test → PR → review/merge → release → cleanup) |
 | `Dockerfile.template` | Dev image definition for projects that want a containerized dev environment |
-| `docker-compose.yml.template` | Topology-neutral dev environment; forwards `GH_TOKEN`/`GITHUB_TOKEN`, mounts gh/opencode config read-only, no docker socket |
+| `docker-compose.yml.template` | Dev environment for the **demo path**: `docker compose up` works on Linux, macOS and Windows with no host prerequisites beyond Docker. Forwards `GH_TOKEN`/`GITHUB_TOKEN`; defaults host identity inline; invokes the entrypoint through `/bin/bash`; no host-only mounts, no docker socket |
+| `docker-compose.agent.yml.template` | Optional overlay holding the host-only agent mounts (gh/opencode config, `~/.gitconfig`). Merged only by the developer entry points, and only when a Linux opencode binary is present |
 | `mise.toml.template` | Toolchain pins shared by host and dev image |
+| `.gitattributes.template` | Pins `* text=auto eol=lf` so bind-mounted scripts parse inside the Linux container; `*.ps1/bat/cmd` stay CRLF |
 | `.dockerignore.template` | Keeps VCS/agent/memory artifacts out of the dev image |
 | `scripts/resolve-gh-token.sh` | Standalone helper (not wired by Dockerfile/compose templates) to resolve `GH_TOKEN`/`GITHUB_TOKEN` — validates with a bounded probe, falls back to the `gh` credential store, never echoes values |
-| `scripts/dev-entrypoint.sh.template` | Sandbox entrypoint: starts the dev command (fast reload) when code exists, sleeps for shell access otherwise |
+| `scripts/dev-up.py.template` | Cross-platform launcher (stdlib only) for hosts without a POSIX shell — reproduces the Makefile targets on native Windows; detects Linux binaries by ELF magic so the agent is optional |
+| `scripts/dev-up.ps1.template` | Thin PowerShell wrapper around `dev-up.py` (locates Python, forwards args) |
+| `scripts/dev-entrypoint.sh.template` | Sandbox entrypoint: starts the dev command (fast reload) when code exists, sleeps for shell access otherwise. Self-detects a stale CRLF checkout and prints the repair command |
 | `scripts/open-in-sandbox.sh.template` | Interactive shell inside the sandbox (brings the stack up first) |
 | `scripts/ensure-sandbox-running.sh.template` | Brings the sandbox up without gratuitous rebuilds |
 | `scripts/setup-host-tools.sh.template` | Host bootstrap: mise install + gh auth + toolchain from mise.toml |
