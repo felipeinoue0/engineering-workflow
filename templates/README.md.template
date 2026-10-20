@@ -49,6 +49,7 @@
 - [Architecture](#architecture)
 - [Repository](#repository)
 - [How to develop](#how-to-develop)
+- [Troubleshooting](#troubleshooting)
 - [Tech stack](#tech-stack)
 - [License](#license)
 
@@ -115,6 +116,54 @@ Full contract: `docs/openapi.yaml` (or `docs/api.md`).
 - `make` (all commands below are Make targets)
 - OpenCode — see `AGENTS.md`; upgrade it with `make opencode-upgrade`
 
+> **Demo, on any OS**: `docker compose up` starts the project with **no host
+> prerequisites beyond Docker** — no Make, no Python, no opencode. Every value
+> the sandbox needs has an inline default. Nothing else on this page is
+> required just to see it run.
+
+### Platforms
+
+This project runs on Linux, macOS, WSL2 and native Windows. The commands below
+are the POSIX interface; native Windows has an equivalent Python launcher.
+
+| Platform | Recommended command | In-container AI agent |
+|---|---|---|
+| **Linux** | `make dev-up` | ✅ `make opencode` |
+| **macOS** | `make dev-up` | ➖ run `opencode` on the host |
+| **Windows + WSL2** | `make dev-up` (inside WSL2) | ✅ `make opencode` |
+| **Windows native** | `python scripts/dev-up.py dev-up` | ➖ run `opencode` on the host |
+
+`make` is the recommended interface on POSIX hosts; the Python launcher exists
+because native Windows has no POSIX shell. Both read the same Compose files as
+`docker compose up`, so they behave identically.
+
+| Requirement | Linux | macOS | WSL2 | Windows native |
+|---|---|---|---|---|
+| Docker + Compose | ✅ | Docker Desktop | Docker Desktop | Docker Desktop |
+| `git` | ✅ | ✅ | ✅ | ✅ |
+| `make` | ✅ | ✅ | ✅ | ❌ (use Python) |
+| Python 3.10+ | optional | optional | optional | ✅ (launcher) |
+
+> **The in-container AI agent needs a Linux `opencode` binary.** A macOS or
+> Windows binary cannot execute inside the Linux container, so on those
+> platforms run `opencode` on the host against the running stack instead. WSL2
+> is the one way to get the agent inside the container on Windows.
+
+#### Windows — native (PowerShell)
+
+```powershell
+.\scripts\dev-up.ps1 dev-up     # or: python scripts\dev-up.py dev-up
+```
+
+> If PowerShell blocks the script, run
+> `powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 dev-up`.
+
+#### Windows — WSL2
+
+WSL2 is a real Linux environment, so every `make` command works there — and
+because the host binary is Linux, `make opencode` works too. Clone into `~/`
+rather than `/mnt/c` for reliable file watching and much faster hot reload.
+
 ### Quick start
 
 ```bash
@@ -131,6 +180,63 @@ make dev-down    # stop
 | `make dev-up` | start the dev environment |
 | `make dev-shell` | shell inside the dev environment |
 | `make screenshots` | regenerate the README screenshots |
+
+## Troubleshooting
+
+### `make` fails with `"test -x" is not recognized` on Windows
+
+`make` on native Windows runs under `cmd.exe`/PowerShell, not a POSIX shell, so
+the Makefile's POSIX preflight cannot work. Use WSL2 (recommended) or the
+cross-platform launcher:
+
+```powershell
+python scripts/dev-up.py dev-up
+```
+
+### `/bin/bash^M: bad interpreter`, `$'\r': command not found`, or `set: pipefail: invalid option name`
+
+The shell scripts were checked out with Windows (CRLF) line endings. The
+repository pins LF in `.gitattributes`; re-checkout the files:
+
+```bash
+git rm --cached -r . >/dev/null
+git reset --hard
+```
+
+Confirm with `git ls-files --eol scripts/dev-entrypoint.sh` — the working tree
+(`w/`) must be `lf`, not `crlf`. `dev-entrypoint.sh` detects this itself and
+prints the same remedy, because `.gitattributes` only applies when git *writes*
+a file: a checkout materialised before the file existed keeps CRLF while
+`git status` stays clean.
+
+### The container cannot write to the workspace
+
+On Linux the sandbox runs as your UID/GID. If yours is not `1000`:
+
+```bash
+make dev-up HOST_UID="$(id -u)" HOST_GID="$(id -g)"
+```
+
+If the checkout was previously written to by root:
+
+```bash
+sudo chown -R "$(id -u):$(id -g)" .
+```
+
+### Port already in use
+
+The dev service publishes `"${HOST_PORT:-<host-port>}:<container-port>"`.
+Override the host side per project so two sandboxes can run at once:
+
+```bash
+HOST_PORT=8090 make dev-up
+```
+
+### Reset everything
+
+```bash
+docker compose down -v      # also deletes any database/object-storage volumes
+```
 
 ## Tech stack
 

@@ -1,0 +1,29 @@
+# Line-ending policy for this repository.
+#
+# This repo's shell scripts (`.opencode/`, `templates/scripts/*`, the shipped
+# `.sh` templates) are consumed by Linux containers and by POSIX shells. A
+# Windows clone with `core.autocrlf=true` would serve them CRLF, which bash
+# cannot parse (`/bin/bash^M: bad interpreter`).
+#
+# The rule matches `templates/.gitattributes.template`, so the policy this repo
+# enforces on itself is the same one it ships to consumers.
+
+* text=auto eol=lf
+
+# Binary assets are never normalized.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.webm binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+
+# Windows entry points may keep CRLF without affecting anything.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf

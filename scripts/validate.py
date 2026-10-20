@@ -178,6 +178,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
 # positional, not a value specific to a project.
 GENERIC_TEMPLATES = {
     "templates/.gitignore.template",
+    "templates/.gitattributes.template",
     "templates/.opencode/.gitignore",
     "templates/.opencode/agents/build.md.template",
     "templates/.opencode/agents/plan.md.template",
@@ -199,6 +200,9 @@ GENERIC_TEMPLATES = {
     "templates/components/makefile.component-python",
     "templates/components/makefile.component-rust",
     "templates/scripts/resolve-gh-token.sh",
+    "templates/scripts/dev-up.py.template",
+    "templates/scripts/dev-up.ps1.template",
+    "templates/docker-compose.agent.yml.template",
     "templates/.dockerignore.template",
     "templates/scripts/ensure-sandbox-running.sh.template",
     "templates/scripts/open-in-sandbox.sh.template",
@@ -727,7 +731,10 @@ def check_templates_keep_placeholders() -> list[str]:
 
     declared = set(EXPECTED_TEMPLATE_PLACEHOLDERS) | GENERIC_TEMPLATES
     for path in sorted(ROOT.glob("templates/**/*.template")):
-        rel = str(path.relative_to(ROOT))
+        # as_posix, not str: on Windows `relative_to` yields `templates\x.template`,
+        # which never matches a declared `templates/x.template` key. CI runs on
+        # Linux, so the mismatch only ever surfaced for a developer on Windows.
+        rel = path.relative_to(ROOT).as_posix()
         if rel not in declared:
             failures.append(
                 f"{rel}: not declared. Add it to EXPECTED_TEMPLATE_PLACEHOLDERS if it is "
@@ -1942,6 +1949,305 @@ def check_no_tracked_build_artifacts() -> list[str]:
     return failures
 
 
+# --------------------------------------------------------------------------
+# Cross-platform dev sandbox (#91)
+#
+# The templates shipped a POSIX-only developer experience: `make dev-up` ran
+# `id -u` and gated on `test -x ~/.opencode/bin/opencode`, which fails on native
+# Windows (and `make` there does not run under a POSIX shell at all), and the
+# host-only bind mounts lived in the base compose file, where a missing source
+# is fatal on Windows. The result was a sandbox that only ran on the author's
+# Linux host. The checks below pin the three-layer fix so it cannot silently
+# regress: the pattern was ported from ai-document-platform (#760-#766).
+# --------------------------------------------------------------------------
+
+AGENT_MOUNT_MARKERS = ("docker.sock", ".opencode", ".config/gh", ".gitconfig")
+
+CRLF_GUARD_TAG = "# crlf-guard"
+ENTRYPOINT_PROTECTED_LINE = "set -euo pipefail"
+
+
+def check_base_compose_runs_on_any_os() -> list[str]:
+    """`docker compose up` must work on this file alone, on every OS.
+
+    Three properties make that true, and each is cheap to lose:
+
+      * every host-derived variable has an inline default, so nothing must be
+        exported before `docker compose up`;
+      * the entrypoint is invoked through `/bin/bash`, because a Windows
+        checkout does not preserve the executable bit through a bind mount;
+      * no host-only mount is present, because Compose treats a missing
+        bind-mount source as fatal on Windows.
+    """
+    failures: list[str] = []
+    rel = "templates/docker-compose.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+
+    # Scoped to the build args and the user line. A whole-file substring search
+    # would be satisfied by an unrelated occurrence elsewhere — the `environment`
+    # block repeats `HOST_UID=${HOST_UID:-1000}` — so removing the build-arg
+    # default would slip through while the file still "contains" the string.
+    build_args = "\n".join(
+        line for line in text.splitlines()
+        if "HOST_UID:" in line or "HOST_GID:" in line
+    )
+    for var in ("HOST_UID: ${HOST_UID:-1000}", "HOST_GID: ${HOST_GID:-1000}"):
+        if var not in build_args:
+            failures.append(
+                f"{rel}: build args do not default {var.split(':')[0]} inline — "
+                f"`docker compose up` would require the user to export it first, "
+                f"so it fails on a fresh clone"
+            )
+
+    if 'user: "${HOST_UID:-1000}:${HOST_GID:-1000}"' not in text:
+        failures.append(
+            f"{rel}: dev service does not default its user to host identity "
+            f'(`user: "${{HOST_UID:-1000}}:${{HOST_GID:-1000}}"`)'
+        )
+
+    if not re.search(r'command:\s*\[\s*"/bin/bash"', text):
+        failures.append(
+            f"{rel}: entrypoint is not invoked through /bin/bash — a Windows "
+            f"checkout loses the executable bit through the bind mount"
+        )
+
+    for marker in AGENT_MOUNT_MARKERS:
+        if any(
+            marker in line and not line.lstrip().startswith("#")
+            for line in text.splitlines()
+        ):
+            failures.append(
+                f"{rel}: contains host-only agent mount marker `{marker}` — a "
+                f"missing bind-mount source is fatal on Windows; it belongs in "
+                f"docker-compose.agent.yml.template"
+            )
+    return failures
+
+
+def check_agent_overlay_carries_host_mounts() -> list[str]:
+    """The host-only mounts must exist in the overlay, or the agent loses them.
+
+    Splitting them out of the base file only works if the overlay actually
+    supplies every one: the base file is what a bare `docker compose up` reads,
+    and the overlay is what the developer entry points merge. A mount that
+    vanishes from both is an agent that silently starts without credentials.
+    """
+    failures: list[str] = []
+    rel = "templates/docker-compose.agent.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing — the in-container agent has no mount source"]
+
+    text = path.read_text()
+    for marker in (".config/gh", ".opencode", ".config/opencode", ".gitconfig"):
+        if marker not in text:
+            failures.append(f"{rel}: does not mount `{marker}`")
+    return failures
+
+
+def check_cross_platform_launcher_ships() -> list[str]:
+    """Native Windows needs a launcher that is not the Makefile.
+
+    `make` on Windows runs under cmd.exe/PowerShell, so the POSIX Makefile
+    cannot serve it. The Python launcher must reproduce the same targets and
+    must detect Linux binaries by ELF magic — the container is Linux, and
+    mounting a Mach-O/PE binary fails later with `exec format error`.
+    """
+    failures: list[str] = []
+    launcher = ROOT / "templates/scripts/dev-up.py.template"
+    wrapper = ROOT / "templates/scripts/dev-up.ps1.template"
+
+    if not launcher.exists():
+        failures.append("templates/scripts/dev-up.py.template: missing")
+    else:
+        text = launcher.read_text()
+        if "\\x7fELF" not in text:
+            failures.append(
+                "templates/scripts/dev-up.py.template: no ELF magic check — a "
+                "macOS/Windows opencode binary would be mounted and fail later"
+            )
+        for token in ("docker-compose.agent.yml", "HOST_UID", "host_uid"):
+            if token not in text:
+                failures.append(f"templates/scripts/dev-up.py.template: missing `{token}`")
+
+    if not wrapper.exists():
+        failures.append("templates/scripts/dev-up.ps1.template: missing")
+    elif "dev-up.py" not in wrapper.read_text():
+        failures.append("templates/scripts/dev-up.ps1.template: does not reference dev-up.py")
+    return failures
+
+
+def check_line_endings_are_pinned() -> list[str]:
+    """LF everywhere, plus a guard that survives a stale CRLF checkout.
+
+    `.gitattributes` only applies when git *writes* a file, so a working tree
+    materialised before it existed keeps CRLF while `git status` stays clean.
+    The bind-mounted scripts are parsed by bash inside the Linux container, so
+    the entrypoint needs its own detection on top of the attribute — and that
+    guard must precede the `set -euo pipefail` it protects, be marked line by
+    line with the tag, and be preceded by nothing but comments (a blank line in
+    a CRLF copy is a bare `\\r` command that prints noise before the guard runs).
+    """
+    failures: list[str] = []
+
+    for rel in (".gitattributes", "templates/.gitattributes.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing — line endings are unpinned")
+        elif "text=auto eol=lf" not in path.read_text():
+            failures.append(f"{rel}: does not force LF (`* text=auto eol=lf`)")
+
+    rel = "templates/scripts/dev-entrypoint.sh.template"
+    path = ROOT / rel
+    if not path.exists():
+        return failures + [f"{rel}: missing"]
+
+    lines = path.read_text().splitlines()
+    tagged = [i for i, line in enumerate(lines) if CRLF_GUARD_TAG in line]
+    if not tagged:
+        failures.append(f"{rel}: no CRLF self-detection guard (tagged `{CRLF_GUARD_TAG}`)")
+        return failures
+
+    protected = next(
+        (i for i, line in enumerate(lines) if line.strip() == ENTRYPOINT_PROTECTED_LINE),
+        None,
+    )
+    if protected is None:
+        failures.append(f"{rel}: `{ENTRYPOINT_PROTECTED_LINE}` is gone, so the guard protects nothing")
+    elif tagged[0] > protected:
+        failures.append(
+            f"{rel}: the CRLF guard sits after `{ENTRYPOINT_PROTECTED_LINE}` — bash "
+            f"fails to parse the file before the guard can run"
+        )
+
+    for i, line in enumerate(lines[: tagged[0]]):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            failures.append(
+                f"{rel}:{i + 1}: `{stripped}` precedes the guard — only comments may, "
+                f"because a CRLF copy of a command line is unparseable"
+            )
+            break
+
+    for i in range(tagged[0], tagged[-1] + 1):
+        if CRLF_GUARD_TAG not in lines[i]:
+            failures.append(
+                f"{rel}:{i + 1}: untagged line inside the guard block — the trailing "
+                f"`\\r` must land inside a `{CRLF_GUARD_TAG}` comment"
+            )
+            break
+
+    guard = "\n".join(lines[tagged[0]: tagged[-1] + 1])
+    if "exit 1" not in guard:
+        failures.append(
+            f"{rel}: the CRLF guard does not exit non-zero — a checkout with CRLF "
+            f"endings would fall through to the `set -euo pipefail` it detects"
+        )
+    if "git reset --hard" not in guard:
+        failures.append(
+            f"{rel}: the CRLF guard prints no repair command — it reports the "
+            f"failure without naming the remedy README.md documents"
+        )
+    if "README.md" not in guard:
+        failures.append(f"{rel}: the CRLF guard does not point at README.md for the remedy")
+    return failures
+
+
+def check_agent_gate_does_not_block_startup() -> list[str]:
+    """Starting the app must never require the in-container agent.
+
+    The regression this guards: a `test -x` on the opencode binary in the
+    preflight every startup depended on, which made `make dev-up` fail on any
+    host without a Linux binary — i.e. Windows and macOS.
+    """
+    failures: list[str] = []
+    rel = "templates/Makefile.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    lines = path.read_text().splitlines()
+
+    def rule_for(target: str) -> str | None:
+        """Return the recipe text of a target, joined for substring checks."""
+        start = next(
+            (i for i, line in enumerate(lines)
+             if re.match(rf"^{re.escape(target)}\s*:", line)),
+            None,
+        )
+        if start is None:
+            return None
+        recipe: list[str] = []
+        for line in lines[start + 1:]:
+            if line.startswith("\t"):
+                recipe.append(line)
+            elif line.strip() and not line.startswith("#"):
+                break
+        return "\n".join(recipe)
+
+    dev_up_header = next(
+        (line for line in lines if re.match(r"^dev-up\s*:", line)), None
+    )
+    if dev_up_header is None:
+        failures.append(f"{rel}: no `dev-up` target — the sandbox cannot be started")
+    elif "require-agent" in dev_up_header:
+        failures.append(
+            f"{rel}: `dev-up` depends on `require-agent` — starting the app must not "
+            f"require a Linux opencode binary"
+        )
+
+    preflight = rule_for("preflight")
+    if preflight is None:
+        failures.append(f"{rel}: no `preflight` target")
+    elif "test -x" in preflight:
+        failures.append(
+            f"{rel}: `preflight` contains `test -x` — that is the gate that made "
+            f"`make dev-up` fail on hosts without a Linux opencode binary"
+        )
+
+    for target in ("dev-opencode",):
+        header = next((line for line in lines if re.match(rf"^{re.escape(target)}\s*:", line)), None)
+        if header and "require-agent" not in header:
+            failures.append(
+                f"{rel}: `{target}` does not depend on `require-agent` — it runs the "
+                f"in-container agent, which needs the Linux binary"
+            )
+    return failures
+
+
+def check_readme_documents_platforms() -> list[str]:
+    """The README template must tell a reader which OS commands to use.
+
+    Without it, a Windows or macOS user follows the POSIX quick start, hits a
+    `make` error, and has no documented alternative — the failure that made
+    every project scaffolded here Linux-only in practice.
+    """
+    failures: list[str] = []
+    rel = "templates/README.md.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+    for needed, why in (
+        ("WSL2", "no WSL2 guidance for Windows users"),
+        ("dev-up.py", "no native-Windows launcher command"),
+        ("docker compose up", "no OS-independent demo path"),
+        ("git reset --hard", "no CRLF remedy for a stale checkout"),
+    ):
+        if needed not in text:
+            failures.append(f"{rel}: {why} (`{needed}` absent)")
+
+    if "- [Troubleshooting](#troubleshooting)" not in text:
+        failures.append(f"{rel}: TOC has no Troubleshooting link")
+    return failures
+
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -1980,6 +2286,12 @@ CHECKS = [
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
     ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
+    ("base compose runs on any OS", check_base_compose_runs_on_any_os),
+    ("agent overlay carries every host-only mount", check_agent_overlay_carries_host_mounts),
+    ("cross-platform launcher ships for native Windows", check_cross_platform_launcher_ships),
+    ("line endings are pinned and self-detected", check_line_endings_are_pinned),
+    ("agent gate never blocks sandbox startup", check_agent_gate_does_not_block_startup),
+    ("README template documents per-platform commands", check_readme_documents_platforms),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 
