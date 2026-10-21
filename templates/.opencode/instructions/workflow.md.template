@@ -94,6 +94,7 @@ Post these comments automatically — no user prompting required:
 | 8 | CI passed | issue | `CI passed — ready to merge to main` |
 | 9 | Merged to main | issue | `Released in <commit-sha>` |
 | 10 | Merged to main | PR | `Released — thanks!` |
+| 11 | Release published | issue | `Release published: <tag>` |
 
 ### 1. Plan
 
@@ -243,6 +244,23 @@ gh pr create \
 - After merging:
   - **Comment on the issue**: `gh issue comment <issue-number> --body "Released in <commit-sha>"`
   - **Comment on the PR**: `gh pr comment <pr-number> --body "Released — thanks!"`
+- **Publish the artifacts** — when the project ships a downloadable binary, the
+  tag is what publishes it. Tag the tip of `main` (the squash merge commit) and
+  push the tag:
+  ```bash
+  git fetch origin main
+  git tag -a v<major>.<minor>.<patch> "$(git rev-parse origin/main)" -m "Release v<major>.<minor>.<patch>"
+  git push origin v<major>.<minor>.<patch>
+  ```
+  - The tag must point at a commit that is on `main` — the release workflow
+    refuses to publish a tag that does not, so a tag cut from a side branch
+    fails loudly instead of shipping an unreleased commit.
+  - The workflow builds every platform, writes `checksums.txt`, and creates the
+    GitHub Release. Watch it run before announcing the release.
+  - **A skipped run published nothing.** A run that never triggered, or whose
+    jobs were all gated out, leaves the tag with no assets — confirm the
+    release page shows the archives before telling anyone to download them.
+  - A project that ships no binary skips this step entirely.
 - **Merge `main` back into `dev`** — a squash merge leaves `dev` and `main`
   diverged at the old merge-base, so the *next* release PR would re-list every
   file from this one:

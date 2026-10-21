@@ -166,6 +166,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/workflows/ci.flutter.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.rust.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.mixed.yml.template": ["<backend-directory>", "<frontend-directory>"],
+    "templates/.github/workflows/release.go.yml.template": ["<component-directory>"],
     "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
     "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
     "templates/scripts/dev-sandbox-rc.sh.template": ["<project-name>"],
@@ -208,6 +209,8 @@ GENERIC_TEMPLATES = {
     "templates/scripts/open-in-sandbox.sh.template",
     "templates/scripts/setup-host-tools.sh.template",
     "templates/scripts/screenshots.mjs.template",
+    "templates/scripts/add_to_path.sh.template",
+    "templates/scripts/add_to_path.ps1.template",
     "templates/docs/screenshots/README.md.template",
 }
 
@@ -948,32 +951,50 @@ def check_ci_template_paths_match_working_directory() -> list[str]:
 
 
 def check_ci_template_uses_locked_installs() -> list[str]:
+    """Every shipped workflow must install from lockfiles.
+
+    A CI run that resolves an unlocked dependency set tests a set nobody
+    reviewed. A *release* run is worse: the artifact it publishes is the one
+    users download, so an unlocked install ships unreviewed dependencies to
+    the public. Release workflows are therefore held to the same rule as CI
+    ones, and the ecosystem is read from the filename rather than from an
+    exact name, so a `release.<ecosystem>.yml.template` is covered by the same
+    rule as its `ci.` sibling.
+    """
     failures = []
-    for rel in sorted(glob.glob("templates/.github/workflows/ci*.yml*")):
+    for rel in sorted(glob.glob("templates/.github/workflows/*.yml*")):
         path = ROOT / rel
         text = path.read_text()
         active = extract_active_yaml_block(text, "jobs:")
-        rel_lower = rel.lower()
+        name = Path(rel).name
         has_npm_ci = "npm ci" in active
         has_uv_locked = "uv sync --locked" in active
         has_pip_sync_locked = "pip-sync --require-hashes" in active or "uv pip sync --locked" in active or "pip-compile --generate-hashes" in active
         has_flutter_pub = "flutter pub get" in active
-        if rel_lower.endswith("ci.node.yml.template") or rel_lower.endswith("ci.mixed.yml.template"):
+        if "node" in name or "mixed" in name:
             if not has_npm_ci:
                 failures.append(f"{rel}: uses npm but missing `npm ci` (should use locked installs)")
-        if rel_lower.endswith("ci.python.yml.template") or rel_lower.endswith("ci.mixed.yml.template"):
+        if "python" in name or "mixed" in name:
             if not (has_uv_locked or has_pip_sync_locked):
                 failures.append(f"{rel}: uses python but missing locked installs (uv sync --locked or equivalent)")
-        if rel_lower.endswith("ci.flutter.yml.template"):
-            if "flutter pub get" not in active:
+        if "flutter" in name:
+            if not has_flutter_pub:
                 failures.append(f"{rel}: uses flutter but missing `flutter pub get`")
-        if rel_lower.endswith("ci.rust.yml.template"):
+        if "rust" in name:
             if "--locked" not in active:
                 failures.append(
                     f"{rel}: uses cargo but no `--locked` — Cargo.lock is the lockfile, "
                     f"and an unlocked run resolves a dependency set nobody reviewed"
                 )
-        # generic: if npm mentioned and no ci, warn? but be ecosystem-aware
+        if "go" in name:
+            # `go build` resolves modules through `go.sum`, which is the lockfile.
+            # `go get` mutates that lockfile on the runner, so the published
+            # binary is built from a dependency set that was never committed.
+            if re.search(r"(?m)^\s*(?:run:\s*)?go get\b", active):
+                failures.append(
+                    f"{rel}: runs `go get` — it rewrites go.mod/go.sum on the runner, so the "
+                    f"published binary is built from a dependency set nobody committed"
+                )
     return failures
 
 
@@ -1516,7 +1537,7 @@ def check_ci_claims_document_skipped() -> list[str]:
         "AGENTS.md",
         "templates/AGENTS.md.template",
         "templates/WORKFLOW_PROMPT.dev.md.template",
-    ] + [str(p.relative_to(ROOT)) for p in sorted(ROOT.glob("templates/.github/workflows/ci*.yml*"))]
+    ] + [str(p.relative_to(ROOT)) for p in sorted(ROOT.glob("templates/.github/workflows/*.yml*"))]
     for rel in targets:
         path = ROOT / rel
         if not path.exists():
@@ -1780,40 +1801,118 @@ def check_readme_template_is_reader_first() -> list[str]:
     return failures
 
 
-def check_shipped_ci_triggers_are_release_only() -> list[str]:
-    """Shipped CI must fire on release PRs only, never on a feature push.
+def nested_block(text: str, key: str) -> str | None:
+    """Return the body under an indented YAML key, or None if absent.
+
+    Used to read a workflow's `push:` block from inside its `on:` block. The
+    body ends at the first line indented no deeper than the key itself, so a
+    sibling trigger (`workflow_dispatch:`) is not swallowed.
+    """
+    body: list[str] = []
+    collecting = False
+    base_indent = 0
+    for line in text.splitlines():
+        if not collecting:
+            match = re.match(rf"^(\s+){re.escape(key)}\s*:?\s*$", line)
+            if match:
+                collecting = True
+                base_indent = len(match.group(1))
+            continue
+        if line.strip() and (len(line) - len(line.lstrip(" "))) <= base_indent:
+            break
+        body.append(line)
+    if not collecting:
+        return None
+    return "\n".join(body)
+
+
+def check_shipped_workflows_trigger_by_class() -> list[str]:
+    """Shipped workflows trigger by class: CI on release PRs, release on tags only.
 
     This repo's model is release-only: feature branches are gated by local
-    `make check`, and the workflows run on a `dev` → `main` PR. A template that
-    also triggers on `push:` looks identical in a diff and quietly spends CI
-    minutes on every branch of every project that copies it — the run is real,
-    so nothing reads as broken. The `on:` block is read structurally, because a
-    substring search would also match a `push:` inside a job step.
+    `make check`, and the CI workflows run on a `dev` → `main` PR. A template
+    that also triggers on `push:` looks identical in a diff and quietly spends
+    CI minutes on every branch of every project that copies it — the run is
+    real, so nothing reads as broken.
+
+    A *release* workflow is the one legitimate exception: it must fire when a
+    `v*` tag is pushed, because that is what publishes the binaries. Two classes
+    therefore have two different rules, decided by filename:
+
+      - `ci*.yml*`      → `pull_request:` targeting `main`, plus `workflow_dispatch:`,
+                          and **never** any `push:` trigger.
+      - `release*.yml*` → `push:` scoped to `tags:` (`v*`), plus `workflow_dispatch:`,
+                          and **never** a branch push or a `pull_request:` trigger.
+
+    The class is read from the filename, so a workflow cannot opt itself into
+    the looser rule by being renamed — and a release workflow that grew a
+    `branches:` filter under `push:` would publish on every commit, which is
+    the exact failure the CI rule exists to prevent.
+
+    The `on:` block is read structurally, because a substring search would also
+    match a `push:` inside a job step.
     """
     failures: list[str] = []
     files = sorted(glob.glob("templates/.github/workflows/*.yml*"))
     if not files:
         return ["templates/.github/workflows/: no workflow templates found — this check would pass on anything"]
     for rel in files:
+        name = Path(rel).name
+        is_release = name.startswith("release")
         on_block = top_level_block((ROOT / rel).read_text(), "on:")
         if on_block is None:
             failures.append(f"{rel}: no top-level `on:` trigger block")
             continue
-        if re.search(r"(?m)^\s+push:", on_block):
+
+        has_push = bool(re.search(r"(?m)^\s+push:", on_block))
+        has_pull_request = bool(re.search(r"(?m)^\s+pull_request:", on_block))
+        has_dispatch = bool(re.search(r"(?m)^\s+workflow_dispatch:", on_block))
+
+        if is_release:
+            if not has_push:
+                failures.append(
+                    f"{rel}: no `push:` trigger — a release workflow must fire on the `v*` tag "
+                    f"that publishes the binaries"
+                )
+            else:
+                push_block = nested_block(on_block, "push:") or ""
+                if not re.search(r"(?m)^\s+tags:", push_block):
+                    failures.append(
+                        f"{rel}: `push:` has no `tags:` filter — a release workflow that also "
+                        f"fires on branch pushes publishes on every commit"
+                    )
+                if re.search(r"(?m)^\s+branches:", push_block):
+                    failures.append(
+                        f"{rel}: `push:` has a `branches:` filter — the release workflow must "
+                        f"fire on tags only, never on a branch push"
+                    )
+                if not re.search(r"v\*", push_block):
+                    failures.append(
+                        f"{rel}: `push: tags:` does not match a `v*` pattern — the tag that "
+                        f"publishes a release has to be the one the release process creates"
+                    )
+            if has_pull_request:
+                failures.append(
+                    f"{rel}: has a `pull_request:` trigger — a release workflow publishes "
+                    f"binaries, and a PR is not a publish event"
+                )
+        else:
+            if has_push:
+                failures.append(
+                    f"{rel}: triggers on `push:` — CI is release-only here, so a push trigger "
+                    f"runs it on every feature branch instead of only on the PR to main"
+                )
+            if not has_pull_request:
+                failures.append(f"{rel}: no `pull_request:` trigger — CI must run on the release PR to `main`")
+            elif not re.search(r"(?m)^\s+branches:\s*\[?\s*main\b", on_block):
+                failures.append(
+                    f"{rel}: `pull_request:` does not target `branches: [main]` — "
+                    f"CI would run on feature PRs too"
+                )
+
+        if not has_dispatch:
             failures.append(
-                f"{rel}: triggers on `push:` — CI is release-only here, so a push trigger "
-                f"runs it on every feature branch instead of only on the PR to main"
-            )
-        if not re.search(r"(?m)^\s+pull_request:", on_block):
-            failures.append(f"{rel}: no `pull_request:` trigger — CI must run on the release PR to `main`")
-        elif not re.search(r"(?m)^\s+branches:\s*\[?\s*main\b", on_block):
-            failures.append(
-                f"{rel}: `pull_request:` does not target `branches: [main]` — "
-                f"CI would run on feature PRs too"
-            )
-        if not re.search(r"(?m)^\s+workflow_dispatch:", on_block):
-            failures.append(
-                f"{rel}: no `workflow_dispatch:` trigger — the release run could not be started by hand"
+                f"{rel}: no `workflow_dispatch:` trigger — the run could not be started by hand"
             )
     return failures
 
@@ -2246,6 +2345,185 @@ def check_readme_documents_platforms() -> list[str]:
         failures.append(f"{rel}: TOC has no Troubleshooting link")
     return failures
 
+RELEASE_WORKFLOW = "templates/.github/workflows/release.go.yml.template"
+
+# The platforms a release must ship. Listed here so the workflow file and this
+# check cannot drift apart silently: a platform dropped from the matrix is a
+# user with no download, and the release page does not say so.
+RELEASE_PLATFORMS = {
+    ("windows", "amd64"),
+    ("windows", "arm64"),
+    ("linux", "amd64"),
+    ("linux", "arm64"),
+    ("darwin", "amd64"),
+    ("darwin", "arm64"),
+}
+
+
+def check_release_workflow_publishes_tagged_builds() -> list[str]:
+    """The shipped release workflow must build every platform, checksum, and publish.
+
+    Three ways this can be broken, none of them visible in a green run:
+
+    - a platform missing from the matrix — the release simply does not offer a
+      download for it, and nothing says so;
+    - no checksums — a user is asked to trust an archive they cannot verify;
+    - an upload that tolerates an empty result — a build that produced nothing
+      reports success, and the release ships a hole.
+
+    The matrix is read from the file and compared with the expected set, so
+    dropping a platform fails the check instead of quietly shrinking the
+    release.
+    """
+    path = ROOT / RELEASE_WORKFLOW
+    if not path.exists():
+        return [f"{RELEASE_WORKFLOW}: missing — no release workflow ships, so a tag publishes nothing"]
+
+    text = path.read_text()
+    failures: list[str] = []
+
+    # Only the active job steps count. A comment that mentions `sha256sum`
+    # proves nothing: the step it describes can be deleted, and the workflow
+    # would then publish archives nobody can verify while the comment still
+    # says it does.
+    active = extract_active_yaml_block(text, "jobs:")
+
+    matrix = {
+        (goos, goarch)
+        for _, goos, goarch in re.findall(
+            r"-\s*platform:\s*(\S+)\s*\n\s*goos:\s*(\S+)\s*\n\s*goarch:\s*(\S+)", text
+        )
+    }
+    if not matrix:
+        failures.append(
+            f"{RELEASE_WORKFLOW}: no platform matrix found — the release must build every "
+            f"supported platform, not one of them"
+        )
+    else:
+        for goos, goarch in sorted(RELEASE_PLATFORMS - matrix):
+            failures.append(
+                f"{RELEASE_WORKFLOW}: the matrix does not build {goos}/{goarch} — a user on "
+                f"that platform has no download"
+            )
+
+    if "sha256sum" not in active or "checksums.txt" not in active:
+        failures.append(
+            f"{RELEASE_WORKFLOW}: no checksum step — a release without `checksums.txt` asks "
+            f"the user to trust an archive they cannot verify"
+        )
+    if "gh release create" not in active:
+        failures.append(
+            f"{RELEASE_WORKFLOW}: no `gh release create` — the run builds archives but never "
+            f"publishes them, so the release page stays empty"
+        )
+    if "contents: write" not in active:
+        failures.append(
+            f"{RELEASE_WORKFLOW}: no `contents: write` permission — the job cannot create the "
+            f"release it is supposed to publish"
+        )
+    if "if-no-files-found: error" not in text:
+        failures.append(
+            f"{RELEASE_WORKFLOW}: the artifact upload tolerates an empty result — a build that "
+            f"produced no archive would report success and publish a hole"
+        )
+    if "Skipped is not passed" not in text:
+        failures.append(
+            f"{RELEASE_WORKFLOW}: does not state that a skipped run is not a passed run — a "
+            f"release that did not run published nothing"
+        )
+    return failures
+
+
+def check_go_component_ships_a_release_pipeline() -> list[str]:
+    """The Go component fragment must build every platform, package it, and checksum it.
+
+    The release workflow calls `make release-bin`; a fragment without that
+    target makes the workflow fail on the first run, in a project that copied
+    the template and never looked at it. The platform list is compared with
+    the workflow's matrix, so the two cannot disagree about what a release
+    contains.
+    """
+    path = ROOT / "templates/components/makefile.component-go"
+    if not path.exists():
+        return ["templates/components/makefile.component-go: missing"]
+
+    text = path.read_text()
+    failures: list[str] = []
+
+    for target in ("release:", "release-bin:", "checksums:"):
+        if target not in text:
+            failures.append(
+                f"templates/components/makefile.component-go: no `{target[:-1]}` target — the "
+                f"release workflow and `make release` call it"
+            )
+
+    platforms = set()
+    match = re.search(r"^PLATFORMS \?= (.+)$", text, re.MULTILINE)
+    if not match:
+        failures.append(
+            "templates/components/makefile.component-go: no `PLATFORMS` list — the fragment "
+            "does not say which platforms a release contains"
+        )
+    else:
+        for entry in match.group(1).split():
+            if "/" in entry:
+                goos, goarch = entry.split("/", 1)
+                platforms.add((goos, goarch))
+
+    for goos, goarch in sorted(RELEASE_PLATFORMS - platforms):
+        failures.append(
+            f"templates/components/makefile.component-go: PLATFORMS does not include "
+            f"{goos}/{goarch} — the release workflow builds it, and the fragment must package it"
+        )
+
+    if "CGO_ENABLED=0" not in text:
+        failures.append(
+            "templates/components/makefile.component-go: no `CGO_ENABLED=0` — a cgo binary built "
+            "for one platform does not run on another, so the cross-build is not cross"
+        )
+    if "-X" not in text or "VERSION_PKG" not in text:
+        failures.append(
+            "templates/components/makefile.component-go: no version injection — the binary would "
+            "report a placeholder version instead of the release it belongs to"
+        )
+    if "sha256sum" not in text and "shasum" not in text:
+        failures.append(
+            "templates/components/makefile.component-go: no checksum step — a local release would "
+            "ship archives the user cannot verify"
+        )
+    return failures
+
+
+def check_readme_points_at_releases() -> list[str]:
+    """The README template must link to the releases page where the binaries live.
+
+    A README that documents the code but not the download leaves the reader
+    hunting through the source for a binary that is published. The link
+    belongs in the `## Repository` section, which every project keeps, rather
+    than in an optional block a project is free to delete.
+    """
+    path = ROOT / "templates/README.md.template"
+    if not path.exists():
+        return ["templates/README.md.template: missing"]
+
+    text = path.read_text()
+    failures: list[str] = []
+
+    if "<github-repo-url>/releases" not in text:
+        failures.append(
+            "templates/README.md.template: no `<github-repo-url>/releases` link — a reader is "
+            "not told where the published binaries are"
+        )
+    else:
+        section = re.search(r"^## Repository\s*$(.*?)(?=^## )", text, re.MULTILINE | re.DOTALL)
+        if section is None:
+            failures.append("templates/README.md.template: no `## Repository` section")
+        elif "/releases" not in section.group(1):
+            failures.append(
+                "templates/README.md.template: the releases link is not in the `## Repository` "
+                "section — an optional block a project may delete is not a place a reader can rely on"
+            )
+    return failures
 
 
 CHECKS = [
@@ -2261,7 +2539,7 @@ CHECKS = [
     ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),
     ("shipped CI installs from lockfiles", check_ci_template_uses_locked_installs),
     ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
-    ("shipped CI triggers only on release PRs to main", check_shipped_ci_triggers_are_release_only),
+    ("shipped workflows trigger by class: CI on release PRs, release on tags only", check_shipped_workflows_trigger_by_class),
     ("shipped workflows declare a permissions block", check_shipped_workflows_declare_permissions),
     (".opencode/.gitignore is not self-ignored", check_opencode_gitignore_not_self_ignored),
     ("dependabot targets dev, not the default branch", check_dependabot_targets_dev),
@@ -2292,6 +2570,10 @@ CHECKS = [
     ("line endings are pinned and self-detected", check_line_endings_are_pinned),
     ("agent gate never blocks sandbox startup", check_agent_gate_does_not_block_startup),
     ("README template documents per-platform commands", check_readme_documents_platforms),
+
+    ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
+    ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),
+    ("README points readers to Releases", check_readme_points_at_releases),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 

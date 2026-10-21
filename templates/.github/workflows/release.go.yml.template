@@ -1,0 +1,172 @@
+name: Release
+
+# Publishes the distributable binaries to a GitHub Release.
+#
+# Trigger: push a `v*` tag — the release step of the workflow pushes the tag
+# right after the `dev` -> `main` merge — or start the run by hand from the
+# Actions tab and name the tag to publish.
+#
+# Every target is built on ubuntu-latest. Go cross-compiles with
+# CGO_ENABLED=0, so one runner image produces all six binaries and the
+# archives are the same ones a developer gets from `make release` locally.
+# The alternative — a runner per operating system — multiplies the images and
+# the chances of a platform-only failure for no gain.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish (e.g. v1.2.3)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  # A release must not be cancelled half way: a cancelled run leaves a tag
+  # with no assets, and the next person re-runs it by hand.
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Verify the tag ships a released commit
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the tag and check it is on main
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+
+          if ! git rev-parse --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "::error::tag ${tag} does not exist in this repository"
+            exit 1
+          fi
+
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          fi
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            echo "::error::could not resolve origin/main — this template assumes the default branch is named 'main'"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$(git rev-list -n 1 "${tag}")" origin/main; then
+            echo "::error::tag ${tag} does not point at a commit on main — a release ships a released commit, not a side branch"
+            exit 1
+          fi
+
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      # One platform failing must not cancel the other five: the release then
+      # publishes the platforms that did build, and the missing one is obvious
+      # in the release notes instead of being silently absent.
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-amd64
+            goos: windows
+            goarch: amd64
+          - platform: windows-arm64
+            goos: windows
+            goarch: arm64
+          - platform: linux-amd64
+            goos: linux
+            goarch: amd64
+          - platform: linux-arm64
+            goos: linux
+            goarch: arm64
+          - platform: darwin-amd64
+            goos: darwin
+            goarch: amd64
+          - platform: darwin-arm64
+            goos: darwin
+            goarch: arm64
+    defaults:
+      run:
+        working-directory: <component-directory>
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # `go-version-file` keeps the release on the same toolchain as the
+          # project. Pin the version in go.mod, not in two places.
+          go-version-file: '<component-directory>/go.mod'
+          cache: true
+
+      - name: Build the release archive
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.guard.outputs.tag }}
+        run: make release-bin
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: <component-directory>/build/dist/*
+          # A build that produced nothing must fail the job. An empty upload
+          # that reports success publishes a release with a missing platform.
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub Release
+    needs: [guard, build]
+    runs-on: ubuntu-latest
+    permissions:
+      # Only this job writes; the build jobs read the repository.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: build/dist
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.guard.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd build/dist
+
+          # Checksums are written next to the archives with relative names, so
+          # a user can verify a download with `sha256sum -c checksums.txt`.
+          # The archive list is explicit: a glob that included the file being
+          # written would checksum itself.
+          sha256sum ./*.tar.gz ./*.zip > checksums.txt
+
+          gh release create "${TAG}" ./*.tar.gz ./*.zip checksums.txt \
+            --verify-tag \
+            --title "${TAG}" \
+            --generate-notes
+
+# A `paths:` filter the change never touches means the workflow does not
+# trigger at all, and a triggered run whose jobs were all gated out reports
+# `skipped`, not `passed`. Skipped is not passed: a release that did not run
+# published nothing, and no green badge means the binaries are there.

@@ -73,6 +73,27 @@ needs it.>
 2. <step two>
 3. <step three>
 
+<!-- optional — keep for a project that ships a downloadable binary; delete
+     for a project that is only run as a service.
+
+## Install
+
+Download the archive for your platform from the [releases page](<github-repo-url>/releases),
+then run the installer it ships with:
+
+| Platform | Archive | Install |
+|---|---|---|
+| Linux | `*.tar.gz` | `tar -xzf <archive> && cd <folder> && ./add_to_path.sh` |
+| macOS | `*.tar.gz` | `tar -xzf <archive> && cd <folder> && ./add_to_path.sh` |
+| Windows | `*.zip` | `Expand-Archive <archive>` then `.\add_to_path.ps1` |
+
+Verify the download before running it — the release ships a `checksums.txt`:
+
+```bash
+sha256sum -c checksums.txt
+```
+-->
+
 ## Screenshots
 
 <One captioned image per capability, captured with `make screenshots`. Keep the
@@ -96,6 +117,7 @@ flowchart LR
 ## Repository
 
 - **Source**: <github-repo-url>
+- **Releases**: <github-repo-url>/releases
 - **Issues & discussions**: <github-repo-url>/issues
 
 <!-- optional — delete if the project exposes no HTTP API
@@ -180,6 +202,9 @@ make dev-down    # stop
 | `make dev-up` | start the dev environment |
 | `make dev-shell` | shell inside the dev environment |
 | `make screenshots` | regenerate the README screenshots |
+<!-- optional — keep for a project that ships a binary
+| `make release` | build the distributable archives for every platform |
+-->
 
 ## Troubleshooting
 

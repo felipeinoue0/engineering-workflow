@@ -1,0 +1,44 @@
+# Adds the folder this script lives in to the user's PATH.
+#
+# It ships inside the release archive, so a user who downloads and extracts a
+# binary gets a working `command` without editing their environment by hand:
+#
+#   Expand-Archive mytool_v1.2.3_windows_amd64.zip
+#   cd mytool_v1.2.3_windows_amd64
+#   powershell -ExecutionPolicy Bypass -File .\add_to_path.ps1
+#
+# The script is idempotent: running it twice does not add the folder twice.
+
+$ErrorActionPreference = 'Stop'
+
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+
+$Entries = @()
+if ($UserPath) {
+  $Entries = $UserPath -split ';' | Where-Object { $_ -ne '' }
+}
+
+if ($Entries -contains $ScriptDir) {
+  Write-Host "$ScriptDir is already in the user PATH"
+} else {
+  $NewPath = (@($Entries) + $ScriptDir) -join ';'
+  [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User')
+  Write-Host "Added $ScriptDir to the user PATH"
+}
+
+# Tell programs that are already running that the environment changed, so a
+# new terminal is not the only way to see the entry.
+if (-not ('Win32.NativeMethods' -as [type])) {
+  $Signature = @'
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+'@
+  Add-Type -MemberDefinition $Signature -Name 'NativeMethods' -Namespace 'Win32'
+}
+
+$result = [UIntPtr]::Zero
+$null = [Win32.NativeMethods]::SendMessageTimeout(
+  [IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 0x0002, 5000, [ref]$result)
+
+Write-Host 'Open a new terminal to pick it up.'
