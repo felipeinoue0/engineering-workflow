@@ -954,6 +954,17 @@ def check_ci_template_paths_match_working_directory() -> list[str]:
     return failures
 
 
+# An install command that resolves dependencies without the lockfile. The
+# unlocked form re-resolves and REWRITES the lockfile on the runner, so the
+# run tests a dependency set nobody reviewed -- and the run still passes.
+# `uv sync --locked` and `npm ci` are the locked forms and are not matched;
+# `uv sync` and `npm install` are the unlocked ones.
+UNLOCKED_INSTALL_RE = re.compile(
+    r"(?<![\w-])(?:uv\s+sync|npm\s+install|pip\s+install|yarn\s+install|pnpm\s+install)"
+    r"(?!\s+--(?:locked|frozen))"
+)
+
+
 def check_ci_template_uses_locked_installs() -> list[str]:
     """Every shipped workflow must install from lockfiles.
 
@@ -964,6 +975,15 @@ def check_ci_template_uses_locked_installs() -> list[str]:
     ones, and the ecosystem is read from the filename rather than from an
     exact name, so a `release.<ecosystem>.yml.template` is covered by the same
     rule as its `ci.` sibling.
+
+    The rule has two halves, and the second is the one a presence check
+    misses: a step may not *fall back* to the unlocked form.
+    `uv sync --locked || uv sync` contains the locked command, so it
+    satisfies a presence check and still re-resolves and rewrites the lockfile
+    when the two have drifted -- the exact case the locked form exists to fail
+    on. The component fragments are held to the same rule: a local
+    `make check` that re-resolves dependencies tests a set nobody reviewed
+    either.
     """
     failures = []
     for rel in sorted(glob.glob("templates/.github/workflows/*.yml*")):
@@ -998,6 +1018,31 @@ def check_ci_template_uses_locked_installs() -> list[str]:
                 failures.append(
                     f"{rel}: runs `go get` — it rewrites go.mod/go.sum on the runner, so the "
                     f"published binary is built from a dependency set nobody committed"
+                )
+        for line in active.splitlines():
+            match = UNLOCKED_INSTALL_RE.search(line)
+            if match:
+                failures.append(
+                    f"{rel}: installs unlocked (`{match.group(0)}`) — the unlocked form "
+                    f"re-resolves and rewrites the lockfile on the runner, so the run passes "
+                    f"against a dependency set nobody reviewed; use the locked form and let a "
+                    f"drifted lockfile fail"
+                )
+
+    # The component fragments install too, and a local gate that re-resolves
+    # dependencies is the same defect in a different place.
+    for path in sorted(glob.glob("templates/components/makefile.component-*")):
+        rel = os.path.relpath(path, ROOT)
+        recipe = makefile_recipe(Path(path).read_text(), "check")
+        if recipe is None:
+            continue
+        for line in recipe.splitlines():
+            match = UNLOCKED_INSTALL_RE.search(line)
+            if match:
+                failures.append(
+                    f"{rel}: installs unlocked (`{match.group(0)}`) — the unlocked form "
+                    f"re-resolves and rewrites the lockfile, so the local gate passes against "
+                    f"a dependency set nobody reviewed; use the locked form"
                 )
     return failures
 

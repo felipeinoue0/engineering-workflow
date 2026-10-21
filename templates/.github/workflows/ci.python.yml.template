@@ -38,7 +38,7 @@ jobs:
           cache-dependency-glob: '<component-directory>/pyproject.toml'
 
       - name: Install dependencies
-        run: uv sync --locked || uv sync
+        run: uv sync --locked
 
       # The linter is detected first, then run. A missing linter is skipped
       # with a message; a linter that reports problems fails the job. The two

@@ -120,7 +120,7 @@ Runs `scripts/validate.py`, which asserts:
 | Every agent has exactly one prompt source | Each agent in the config has a matching markdown file, and no `prompt` key in the JSON to drift against it |
 | Secret-file guard denies real secrets | Permission tables are resolved as OpenCode resolves them (last match wins, agent over global) against a corpus of leak commands, for every agent in both configs |
 | Shipped CI paths match its working directories | A `paths:` filter naming a directory no job builds is a *valid* workflow that never triggers — CI that never runs looks fine, so there is no failure to notice |
-| Shipped CI installs from lockfiles | `npm ci`, `uv sync --locked`, and `cargo … --locked`, not the unlocked forms that rewrite the lockfile on a runner and pass against a dependency set nobody reviewed |
+| Shipped CI installs from lockfiles | `npm ci`, `uv sync --locked`, and `cargo … --locked`, never the unlocked forms and never a fallback to them (`uv sync --locked \|\| uv sync`) — the unlocked form rewrites the lockfile on a runner and passes against a dependency set nobody reviewed, and the component fragments are held to the same rule |
 | Shipped CI optional blocks are valid | The commented-out `services:` and e2e job still parse when uncommented, and keep their health checks — nobody executes commented lines, so they rot unnoticed |
 | `.opencode/.gitignore` is not self-ignored | A guard that ignores itself is dropped on clone, silently un-shipping the rule |
 | Dependabot targets `dev`, not the default branch | Its default is the repo's *default* branch, which would put release PRs on `main` and bypass the integration branch |
