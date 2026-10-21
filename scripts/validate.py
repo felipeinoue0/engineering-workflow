@@ -19,6 +19,7 @@ import fnmatch
 import json
 import re
 import subprocess
+import shlex
 import shutil
 import sys
 import os
@@ -1850,6 +1851,118 @@ def check_make_help_lists_target_names() -> list[str]:
     return failures
 
 
+def check_launcher_starts_a_configurable_service_list() -> list[str]:
+    """The dev-up launcher must start the services the project names, in one place.
+
+    The shipped launcher passed a single hardcoded service name to every
+    `compose up` call — and those calls live in four different functions (the
+    foreground start, the background start, and the two reconcile paths). A
+    project whose compose file also carries its application stack (the
+    database, the migration job) has to edit all four; miss one and the
+    background path brings up half the stack, and the failure surfaces as a
+    connection error rather than as a missing service.
+
+    The check drives the launcher with a fake `docker` and reads the services
+    it asks for, so it asserts what the launcher does rather than how it is
+    written.
+    """
+    if os.name == "nt" or not hasattr(os, "getuid"):
+        return None  # the launcher is POSIX-only in this respect
+    if os.getuid() == 0:
+        return None  # the launcher refuses to run as root, so it cannot be driven as root
+
+    launcher = ROOT / "templates/scripts/dev-up.py.template"
+    if not launcher.exists():
+        return ["templates/scripts/dev-up.py.template: missing"]
+
+    source = launcher.read_text()
+
+    # (a) Every `up` call reads the list. Reading the source here is the point:
+    #     the four call sites are the property, and a call site that still names
+    #     a single service is exactly the defect.
+    up_calls = re.findall(r"run_compose\([^)]*\"up\"[^)]*\)", source, re.S)
+    if not up_calls:
+        return ["templates/scripts/dev-up.py.template: no `compose up` call found — the check cannot see what it starts"]
+    for call in up_calls:
+        if "DEV_SERVICES" not in call:
+            return [
+                "templates/scripts/dev-up.py.template: a `compose up` call does not use the "
+                f"service list — {call.strip()[:120]!r}. A project with more than one service "
+                "would have to edit every call site, and a missed one starts half the stack"
+            ]
+        if re.search(r"\bDEV_SERVICE\b(?!S)", call):
+            return [
+                "templates/scripts/dev-up.py.template: a `compose up` call names the single "
+                f"service instead of the list — {call.strip()[:120]!r}"
+            ]
+
+    # (b) The list is real: name a second service and the launcher asks for it.
+    patched, count = re.subn(
+        r"^DEV_SERVICES\s*=\s*\[.*\]\s*$",
+        'DEV_SERVICES = ["dev", "db"]',
+        source,
+        flags=re.M,
+    )
+    if count != 1:
+        return [
+            "templates/scripts/dev-up.py.template: expected exactly one `DEV_SERVICES = [...]` "
+            "line — a project names the services it starts in one place"
+        ]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(patched)
+
+        bindir = work / "bin"
+        bindir.mkdir()
+        record = work / "docker-argv.txt"
+        fake_docker = bindir / "docker"
+        fake_docker.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{record}"\n'
+            "exit 0\n"
+        )
+        fake_docker.chmod(0o755)
+
+        env = {"PATH": str(bindir), "HOME": str(work)}
+        try:
+            proc = subprocess.run(
+                [sys.executable, "scripts/dev-up.py", "dev-up"],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return [f"templates/scripts/dev-up.py.template: could not run the launcher: {exc}"]
+
+        if proc.returncode != 0:
+            return [
+                "templates/scripts/dev-up.py.template: the launcher failed against a fake "
+                f"docker (exit {proc.returncode}): {proc.stderr.strip()[:200]}"
+            ]
+        if not record.exists():
+            return ["templates/scripts/dev-up.py.template: the launcher never invoked docker"]
+
+        started: set[str] = set()
+        for line in record.read_text().splitlines():
+            argv = shlex.split(line)
+            if "up" not in argv:
+                continue
+            rest = argv[argv.index("up") + 1:]
+            started.update(a for a in rest if not a.startswith("-"))
+
+    if "db" not in started:
+        return [
+            "templates/scripts/dev-up.py.template: the launcher did not start the services it "
+            f"names — it asked compose for {sorted(started)!r}, expected `db` among them. "
+            "A project that adds a service to the list must have it started"
+        ]
+    return []
+
+
 def check_screenshot_harness_ships() -> list[str]:
     """Every project must be able to regenerate its README screenshots.
 
@@ -3246,6 +3359,7 @@ CHECKS = [
     ("no build artifacts are tracked", check_no_tracked_build_artifacts),
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
     ("make help lists the target names in a project that includes a file", check_make_help_lists_target_names),
+    ("the dev-up launcher starts the services the project names", check_launcher_starts_a_configurable_service_list),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
     ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),

@@ -61,7 +61,18 @@ AGENT_COMPOSE = [
 ]
 
 DEFAULT_WAIT_TIMEOUT = 180
+
+# The service whose state and health the launcher watches.
 DEV_SERVICE = "dev"
+
+# The services an `up` starts. The sandbox alone is the default, so a project
+# with one service copies this file unchanged. A project whose compose file
+# also carries its application stack (the database, the migration job) lists
+# them here — in ONE place. Every `up` call reads this list, because the
+# calls live in four different functions (the foreground start, the
+# background start, and the two reconcile paths) and a service that is
+# missing from one of them is a stack that comes up half-built.
+DEV_SERVICES = [DEV_SERVICE]
 
 IS_WINDOWS = os.name == "nt"
 IS_POSIX = not IS_WINDOWS
@@ -334,12 +345,12 @@ def ensure_sandbox_running(*, agent: bool) -> None:
 
     if not state:
         log("dev is not initialized yet - building and starting the stack (this runs once).")
-        run_compose(files, ["up", "-d", "--build", DEV_SERVICE])
+        run_compose(files, ["up", "-d", "--build", *DEV_SERVICES])
     elif state == "running":
         log("dev is already running - skipping image build.")
     else:
         log(f"dev is '{state}' - starting the existing container without rebuilding.")
-        run_compose(files, ["up", "-d", DEV_SERVICE])
+        run_compose(files, ["up", "-d", *DEV_SERVICES])
 
     if not wait_for_dev(files):
         log("Continuing anyway - the container may still be initializing.")
@@ -406,7 +417,7 @@ def cmd_dev_up() -> int:
     preflight(require_agent=False)
     agent_note()
     files = AGENT_COMPOSE if agent_available() else BASE_COMPOSE
-    result = run_compose(files, ["up", "--build", DEV_SERVICE], with_github=True)
+    result = run_compose(files, ["up", "--build", *DEV_SERVICES], with_github=True)
     return result.returncode
 
 
@@ -422,7 +433,7 @@ def cmd_dev_restart() -> int:
     down = run_compose(BASE_COMPOSE, ["down"])
     if down.returncode != 0:
         return down.returncode
-    result = run_compose(files, ["up", "--build", DEV_SERVICE], with_github=True)
+    result = run_compose(files, ["up", "--build", *DEV_SERVICES], with_github=True)
     return result.returncode
 
 
