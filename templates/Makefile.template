@@ -8,7 +8,13 @@
 
 COMPONENTS := <backend-directory> <frontend-directory>
 
-.PHONY: help check clean dev-up dev-down dev-shell dev-opencode dev-opencode-auto dev-log dev-build reset \
+# The component that ships the distributable binary. `make release` delegates
+# to it. A single-component CLI whose root IS the component should leave this
+# alone and run the component's own `release` target — a target that calls
+# itself recurses, and the recipe below refuses to do that.
+RELEASE_COMPONENT ?= <backend-directory>
+
+.PHONY: help check check-self check-local release release-guard clean dev-up dev-down dev-shell dev-opencode dev-opencode-auto dev-log dev-build reset \
         preflight require-agent prepare-agent-mounts opencode-version opencode-upgrade screenshots
 
 # Extra flags for the opencode invocation. `make opencode-auto` /
@@ -60,11 +66,44 @@ help:
 check: ## Run checks for all components
 	@for d in $(COMPONENTS); do \
 	  echo "=== $$d ==="; \
-	  $(MAKE) -C $$d check 2>/dev/null || $(MAKE) check-local COMPONENT_DIR=$$d; \
+	  if [ "$$d" = "." ] || [ "$$d" = "$$PWD" ]; then \
+	    $(MAKE) check-self; \
+	  else \
+	    $(MAKE) -C $$d check 2>/dev/null || $(MAKE) check-local COMPONENT_DIR=$$d; \
+	  fi; \
 	done
+
+# The checks that live in THIS Makefile. `check` runs them when a component is
+# the root itself — a single-component CLI, where the root Makefile holds the
+# component's targets. The default fails loudly: a gate that reports success
+# without running anything is worse than no gate, because it reads as green.
+check-self:
+	@echo "ERROR: this Makefile has no local checks." >&2; \
+	 echo "       COMPONENTS names this directory, so its checks must live here." >&2; \
+	 echo "       Copy templates/components/makefile.component-<ecosystem> into this" >&2; \
+	 echo "       Makefile (and delete this file's check: target, so there is only one)." >&2; \
+	 echo "       Or point COMPONENTS at a component directory." >&2; \
+	 exit 1
 
 check-local:
 	@if [ -f $(COMPONENT_DIR)/Makefile ]; then $(MAKE) -C $(COMPONENT_DIR) check; else echo "ERROR: No Makefile in $(COMPONENT_DIR). Create one or remove it from COMPONENTS."; exit 1; fi
+
+release-guard:
+	@case "$(RELEASE_COMPONENT)" in \
+	  .|$$PWD) \
+	    echo "ERROR: RELEASE_COMPONENT points at this Makefile." >&2; \
+	    echo "       A delegating target that calls itself recurses forever." >&2; \
+	    echo "       Delete this Makefile's release: target and run the component's" >&2; \
+	    echo "       own release target instead (it is already in this file when the" >&2; \
+	    echo "       component fragment was copied in)." >&2; \
+	    exit 1;; \
+	esac
+
+# The guard is a prerequisite, not part of the recipe, so it runs BEFORE the
+# build: a guard that fires after the archives are built has already wasted
+# the minutes it was supposed to save.
+release: release-guard ## Build the distributable archives for every supported platform
+	$(MAKE) -C $(RELEASE_COMPONENT) release
 
 screenshots: ## Capture README screenshots into docs/screenshots/ (needs the app running + Playwright)
 	@command -v node >/dev/null 2>&1 || { echo "ERROR: node not found — the screenshot harness needs Node + Playwright (one-time: npx playwright install chromium --with-deps)" >&2; exit 1; }

@@ -14,3 +14,111 @@ check:
 	else \
 		echo "go not found; skipping go checks"; \
 	fi
+
+# ---------------------------------------------------------------------------
+# Release packaging
+#
+# Builds the distributable binary for every supported platform and packages one
+# archive per platform. The release workflow (.github/workflows/release.go.yml)
+# calls `release-bin` once per platform, so the archives it publishes are the
+# same ones `make release` produces locally -- a release is reproducible
+# without a special build machine.
+#
+# Every platform is built from any host: CGO_ENABLED=0 makes the binary
+# static, so a Linux box produces the Windows and macOS binaries too.
+# ---------------------------------------------------------------------------
+
+# Name of the binary. Defaults to the directory name, which is right for a
+# single-component CLI; override it (APP_NAME=mytool) when it is not.
+APP_NAME ?= $(notdir $(CURDIR))
+
+# Optional short alias shipped next to the binary (e.g. `cr` for `crower`).
+# Empty means no alias is produced.
+APP_NAME_SHORT ?=
+
+# The package that holds the version variable. `-X` writes into it, so the
+# binary can report what it is: `main.Version` for a `var Version` in package
+# main, or `github.com/owner/repo/cmd.Version` when it lives in a cmd package.
+# The binary must declare that variable -- a build without it fails.
+VERSION_PKG ?= main.Version
+
+# The package to build. `.` for a main package at the component root, or
+# `./cmd/<name>` when the layout keeps the entry point in its own directory.
+MAIN_PACKAGE ?= .
+
+# Where the version comes from. `git describe` gives the last tag, so a build
+# from a tagged commit carries that tag and any other build carries its SHA.
+# The release workflow overrides this with the tag it is publishing.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
+# Build flags: strip the symbol table and DWARF data (-s -w), and inject the
+# version. Stripping roughly halves the download; the version is what makes
+# `yourtool --version` answer honestly instead of printing a placeholder.
+LDFLAGS ?= -s -w -X $(VERSION_PKG)=$(VERSION)
+
+# The platforms the project ships. Every one of them is built on every
+# release, so a user on any of them downloads a binary instead of building one.
+PLATFORMS ?= windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+
+# Files shipped inside every archive: the README (so the download is usable
+# without the repository) and the license (so the redistribution is lawful).
+RELEASE_FILES ?= README.md LICENSE
+
+# Per-platform installer helper, copied into the archive when the file
+# exists. It adds the extracted folder to the user's PATH, so a downloaded
+# CLI is usable without editing a shell profile by hand.
+INSTALL_SCRIPT_UNIX ?= scripts/add_to_path.sh
+INSTALL_SCRIPT_WINDOWS ?= scripts/add_to_path.ps1
+
+BUILD_DIR ?= build
+BIN_DIR ?= $(BUILD_DIR)/bin
+DIST_DIR ?= $(BUILD_DIR)/dist
+
+GOOS ?= $(shell go env GOOS 2>/dev/null || echo linux)
+GOARCH ?= $(shell go env GOARCH 2>/dev/null || echo amd64)
+
+.PHONY: release release-bin checksums
+
+release: release-all checksums ## Build an archive for every platform, then the checksums
+
+release-all:
+	@for p in $(PLATFORMS); do \
+	  $(MAKE) release-bin GOOS=$${p%/*} GOARCH=$${p#*/} || exit 1; \
+	done
+
+release-bin: ## Build and package the binary for one platform (GOOS/GOARCH)
+	@set -eu; \
+	os="$(GOOS)"; arch="$(GOARCH)"; \
+	ext=""; [ "$$os" = "windows" ] && ext=".exe"; \
+	stage="$(BUILD_DIR)/stage/$${os}-$${arch}"; \
+	bin="$$stage/$(APP_NAME)$$ext"; \
+	mkdir -p "$$stage" "$(DIST_DIR)"; \
+	echo "building $(APP_NAME) $(VERSION) for $${os}/$${arch}"; \
+	CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags "$(LDFLAGS)" -o "$$bin" $(MAIN_PACKAGE); \
+	if [ -n "$(APP_NAME_SHORT)" ]; then cp "$$bin" "$$stage/$(APP_NAME_SHORT)$$ext"; fi; \
+	for f in $(RELEASE_FILES); do \
+	  if [ -f "$$f" ]; then cp "$$f" "$$stage/"; \
+	  else echo "ERROR: $$f is missing from the archive -- set RELEASE_FILES to the files it must carry" >&2; exit 1; fi; \
+	done; \
+	if [ "$$os" = "windows" ]; then \
+	  if [ -f "$(INSTALL_SCRIPT_WINDOWS)" ]; then cp "$(INSTALL_SCRIPT_WINDOWS)" "$$stage/"; fi; \
+	  archive="$(abspath $(DIST_DIR))/$(APP_NAME)_$(VERSION)_$${os}_$${arch}.zip"; \
+	  rm -f "$$archive"; \
+	  (cd "$$stage" && zip -q -j "$$archive" ./*); \
+	else \
+	  if [ -f "$(INSTALL_SCRIPT_UNIX)" ]; then cp "$(INSTALL_SCRIPT_UNIX)" "$$stage/"; fi; \
+	  archive="$(abspath $(DIST_DIR))/$(APP_NAME)_$(VERSION)_$${os}_$${arch}.tar.gz"; \
+	  rm -f "$$archive"; \
+	  tar -czf "$$archive" -C "$$stage" .; \
+	fi; \
+	echo "packaged $$archive"
+
+checksums: ## Write checksums.txt next to the built archives
+	@cd $(DIST_DIR) && \
+	if command -v sha256sum >/dev/null 2>&1; then \
+	  sha256sum ./*.tar.gz ./*.zip > checksums.txt; \
+	elif command -v shasum >/dev/null 2>&1; then \
+	  shasum -a 256 ./*.tar.gz ./*.zip > checksums.txt; \
+	else \
+	  echo "ERROR: neither sha256sum nor shasum is available -- cannot verify a download" >&2; exit 1; \
+	fi

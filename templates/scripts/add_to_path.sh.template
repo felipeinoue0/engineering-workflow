@@ -1,0 +1,34 @@
+#!/usr/bin/env sh
+# Adds the folder this script lives in to the user's PATH.
+#
+# It ships inside the release archive, so a user who downloads and extracts a
+# binary gets a working `command` without editing a shell profile by hand:
+#
+#   tar -xzf mytool_v1.2.3_linux_amd64.tar.gz
+#   cd mytool_v1.2.3_linux_amd64
+#   ./add_to_path.sh
+#
+# The script is idempotent: running it twice does not add the line twice.
+
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+# Pick the profile of the user's login shell. A missing file is created, so
+# the PATH entry survives a new shell either way.
+case "${SHELL:-}" in
+  */zsh)  PROFILE="$HOME/.zshrc" ;;
+  */bash) PROFILE="$HOME/.bashrc" ;;
+  *)      PROFILE="$HOME/.profile" ;;
+esac
+
+LINE="export PATH=\"$SCRIPT_DIR:\$PATH\""
+
+if [ -f "$PROFILE" ] && grep -Fxq "$LINE" "$PROFILE"; then
+  echo "$SCRIPT_DIR is already in PATH in $PROFILE"
+else
+  printf '%s\n' "$LINE" >> "$PROFILE"
+  echo "Added $SCRIPT_DIR to PATH in $PROFILE"
+fi
+
+echo "Open a new shell (or run: . $PROFILE) to pick it up."

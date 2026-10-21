@@ -50,6 +50,7 @@ gh pr merge <pr-number> --squash --delete-branch
 - Only when user explicitly requests.
 - Create release PR `dev` → `main` with label `release` (no `Closes` for milestone issues already closed).
 - After CI passes, ask user to confirm merge (never use `--delete-branch` on release merge).
+- Publish the artifacts (only when the project ships a binary): tag the tip of `main` and push the tag — `git fetch origin main && git tag -a v<major>.<minor>.<patch> "$(git rev-parse origin/main)" -m "Release v<major>.<minor>.<patch>" && git push origin v<major>.<minor>.<patch>`. The tag triggers the release workflow, which builds every platform, writes `checksums.txt`, and creates the GitHub Release. Watch the run: a skipped run published nothing.
 - Merge `main` back into `dev`.
 
 ## 8. Cleanup

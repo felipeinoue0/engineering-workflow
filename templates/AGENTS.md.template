@@ -120,6 +120,32 @@ agents follow whatever `check` runs, so a check missing from it is a check nobod
 performs. Add every new check to the relevant component's `Makefile` or the
 top-level orchestration.
 
+### Releases (when the project ships a binary)
+
+A project that ships a downloadable binary publishes it from a **tag**, not from
+a branch push. The tag is the only artifact that names a version, so it is the
+only thing worth building from.
+
+- **Locally**: `make release` builds every platform in the matrix, writes the
+  archives and `checksums.txt` under the component's `build/dist/`. Run it
+  before tagging — it is the same code path CI runs, so a local success means
+  the tag will not fail halfway.
+- **In CI**: pushing a `v*` tag runs `.github/workflows/release.go.yml`, which
+  builds the platform matrix, uploads the archives, writes `checksums.txt`, and
+  creates the GitHub Release. A tag on a commit that is not on `main` is
+  refused — the release workflow will not publish an unreleased commit.
+- **Tagging** (after the `dev` → `main` merge, never before):
+  ```bash
+  git fetch origin main
+  git tag -a v<major>.<minor>.<patch> "$(git rev-parse origin/main)" -m "Release v<major>.<minor>.<patch>"
+  git push origin v<major>.<minor>.<patch>
+  ```
+- **Verify the release page** before announcing it. A run that never triggered,
+  or whose jobs were all gated out, publishes nothing — the tag looks released
+  and the download is missing. Check that the archives and `checksums.txt` are
+  actually attached.
+- A project that ships no binary skips this whole section.
+
 ### Screenshots (for the README)
 
 `scripts/screenshots.mjs` and `make screenshots` ship from day one, **even before

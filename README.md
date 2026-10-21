@@ -98,6 +98,8 @@ The workflow follows a structured approach:
 | `scripts/setup-host-tools.sh.template` | Host bootstrap: mise install + gh auth + toolchain from mise.toml |
 | `scripts/dev-sandbox-rc.sh.template` | `[SANDBOX]` prompt badge and terminal title inside the container |
 | `scripts/screenshots.mjs.template` | Playwright harness for reproducible README screenshots (fail-loud guards, both themes, `SCREENSHOTS_DIR` override) |
+| `scripts/add_to_path.sh.template` | Idempotent PATH installer for unix release archives — adds the extracted folder to `~/.bashrc` / `~/.zshrc` |
+| `scripts/add_to_path.ps1.template` | Idempotent PATH installer for Windows release archives — adds the extracted folder to the user PATH and broadcasts the change |
 | `docs/screenshots/README.md.template` | Screenshot regeneration guide, including the missing-fonts → blank-image gotcha |
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual, tester) |
@@ -110,13 +112,14 @@ The workflow follows a structured approach:
 | `.github/workflows/ci.flutter.yml.template` | Flutter component CI (release-only) |
 | `.github/workflows/ci.rust.yml.template` | Rust component CI (release-only) |
 | `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
+| `.github/workflows/release.go.yml.template` | Release workflow: publishes the platform matrix to a GitHub Release on a `v*` tag (checksums included) |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
 | `.github/pull_request_template.md.template` | PR template |
 | `.gitignore.template` | Comprehensive gitignore |
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
 | `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
-| `components/makefile.component-*` | Per-component Makefile stubs |
+| `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline) |
 
 ## Placeholders
 
@@ -131,6 +134,7 @@ template without filling these produces a valid-looking but silent no-op.
 | `<github-repo-url>` | `README.md.template`, `PROJECT_CONTEXT.md.template`, `AGENTS.md.template` | Your repository URL (e.g. `https://github.com/you/your-project`) |
 | `<backend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Backend path (e.g. `backend`) |
 | `<frontend-directory>` | `ci.yml.template`, `dependabot.yml.template`, `Makefile.template` | Frontend path (e.g. `frontend`) |
+| `<component-directory>` | `ci.*.yml.template`, `release.go.yml.template` | Path to the component the workflow builds (e.g. `backend`; use `.` for a single-component CLI) |
 | `<entry-point>` | `ci.yml.template` | Backend entry module (e.g. `main.py`) |
 | `<your-github-username>` | `CODEOWNERS.template`, issue/PR templates, `workflow.md.template` | GitHub handle for `ASSIGNEE` and code review |
 | `<package-manager>` | `AGENTS.md.template` | `uv`, `poetry`, `npm`, etc. |
