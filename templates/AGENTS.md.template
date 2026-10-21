@@ -318,6 +318,46 @@ main          ← release merges (CI runs here — dev→main PRs only)
 - Release: `dev` → `main` (PR triggers CI — user must explicitly request)
 - Hotfixes: `fix/<issue>-<slug>` → merge to `dev`, cherry-pick to `main` if urgent
 
+### Branch gate
+
+`branch-gate.yml` fails a pull request whose branch does not follow the model
+above, so the author finds out before a reviewer does. It is a
+**guard rail, not a lock**: an administrator can override a failed required
+check, and a check nobody blocks on is noise. Branch protection (below) is the
+control; the gate is the feedback.
+
+### Repository settings (configure by hand)
+
+These live in the repository settings, not in a file, so no template can set
+them for you. Configure them once when the project is created, and re-check
+them whenever the repository is transferred.
+
+**Branch protection** (Settings → Branches → Rules):
+
+- `dev`: require a pull request, and require the **Branch gate** check. Do
+  *not* require the CI check here — CI runs on release pull requests only, so
+  a required check that never runs leaves every pull request waiting forever.
+- `main`: require a pull request, and require both the **CI** check and the
+  **Branch gate**. Do not allow deletions: `dev` is the head of the release
+  pull request, so deleting it with `--delete-branch` breaks every future
+  pull request's base.
+- Leave "Allow force pushes" and "Allow deletions" off on both branches.
+
+**Other settings worth turning on:**
+
+- Secret scanning and push protection (Settings → Code security). A pushed
+  token stays in the history even after it is deleted.
+- Tag protection for `v*`, so a published release tag cannot be moved.
+- Dependabot targeting `dev` — see `.github/dependabot.yml`, copied from
+  `dependabot.yml.template`.
+
+**Licensing:** copy `LICENSE` (MIT by default) to the project root, and set
+the README's license name and badge to match. If the project depends on
+Apache-2.0 libraries, copy `LICENSE-APACHE` and `NOTICE` beside it and list
+each dependency in the NOTICE: Apache-2.0 section 4 requires the attribution
+to travel with the distribution, and the NOTICE is the small file that
+usually gets left out of the release archive.
+
 ### Milestones
 
 - Every issue MUST be assigned to a milestone before work begins

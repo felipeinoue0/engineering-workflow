@@ -113,6 +113,7 @@ The workflow follows a structured approach:
 | `.github/workflows/ci.rust.yml.template` | Rust component CI (release-only) |
 | `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
 | `.github/workflows/release.go.yml.template` | Release workflow: publishes the platform matrix to a GitHub Release on a `v*` tag (checksums included) |
+| `.github/workflows/branch-gate.yml.template` | Branch gate: fails a pull request whose branch does not follow the model (feature branches to `dev`, `dev` to `main`) — a guard rail, not a lock |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
 | `.github/pull_request_template.md.template` | PR template |
@@ -120,6 +121,9 @@ The workflow follows a structured approach:
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
 | `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
 | `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline) |
+| `LICENSE.template` | MIT license for the project itself — copy it to the project root and set the README's license name to match |
+| `LICENSE-APACHE.template` | Apache-2.0 license text, for projects that depend on Apache-2.0 libraries |
+| `NOTICE.template` | Attribution for those Apache-2.0 dependencies — Apache-2.0 section 4 requires the attribution to travel with the distribution |
 
 ## Placeholders
 
@@ -146,6 +150,9 @@ template without filling these produces a valid-looking but silent no-op.
 | `<sys-packages>` | `Dockerfile.template` | OS packages your project needs (commented out by default) |
 | `<host-port>`, `<container-port>` | `docker-compose.yml.template` | Ports to publish from the dev container; the host side is overridable via `HOST_PORT` so two sandboxes can run at once |
 | `<version>` | `docker-compose.yml.template` | Image tag for any infra service you enable |
+| `<license>`, `<license-name>` | `README.md.template` | The license the project ships — the badge slug (`MIT`) and the name in the license section (`MIT`), kept in step with the `LICENSE` file you copy |
+| `<year>`, `<copyright-holder>` | `LICENSE.template`, `LICENSE-APACHE.template`, `NOTICE.template` | The copyright year and the copyright holder |
+| `<dependency-name>`, `<dependency-url>` | `NOTICE.template` | Each Apache-2.0 dependency you redistribute, with its homepage |
 
 Verify nothing is left before committing:
 
