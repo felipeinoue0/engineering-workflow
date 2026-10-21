@@ -72,7 +72,7 @@ engineering-workflow/
 │   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
 │   │   ├── instructions/     # workflow, testing, memory
 │   │   └── skills/           # github-workflow
-│   ├── .github/              # workflows (7 CI variants: generic, node, go, python, flutter, rust, mixed; + release.go), CODEOWNERS, ISSUE_TEMPLATE, PR template
+│   ├── .github/              # workflows (7 CI variants: generic, node, go, python, flutter, rust, mixed; + release.go; + branch-gate), CODEOWNERS, ISSUE_TEMPLATE, PR template
 │   ├── archetypes/           # starter folder templates (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full)
 │   ├── components/           # per-component Makefile templates (node, go, python, flutter, rust, generic) — the go one carries the multiplatform release pipeline
 │   ├── Dockerfile.template
@@ -83,13 +83,17 @@ engineering-workflow/
 │   ├── .gitattributes.template # pins LF so bind-mounted scripts parse in the Linux container
 │   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc), dev-up.py + dev-up.ps1 (native Windows), PATH installers (add_to_path.sh, add_to_path.ps1)
 │   ├── .gitignore.template
-│   └── dependabot.yml.template
+│   ├── dependabot.yml.template
+│   ├── LICENSE.template      # MIT — the project's own license
+│   ├── LICENSE-APACHE.template # Apache-2.0 text, for Apache-licensed dependencies
+│   └── NOTICE.template       # attribution for those dependencies
 └── .github/                  # GitHub config for THIS repo
     ├── CODEOWNERS
     ├── ISSUE_TEMPLATE/
     ├── pull_request_template.md
     └── workflows/
-        └── validate.yml       # Runs `make check` on dev -> main PRs
+        ├── validate.yml       # Runs `make check` on dev -> main PRs
+        └── branch-gate.yml    # Fails a PR whose branch does not follow the model
 ```
 
 ## Development Commands
@@ -152,6 +156,11 @@ Runs `scripts/validate.py`, which asserts:
 | line endings are pinned and self-detected | Both `.gitattributes` files force LF, and the entrypoint's CRLF guard precedes the `set -euo pipefail` it protects, is tagged line by line, and is preceded by nothing but comments — `.gitattributes` only applies when git *writes* a file, so a stale tree keeps CRLF while `git status` stays clean, and bash cannot parse a command line ending in `\r` |
 | agent gate never blocks sandbox startup | `dev-up` depends on `preflight` only, `preflight` contains no `test -x`, and only `dev-opencode` requires the Linux binary — the regression this guards is a startup gate on an opencode binary that cannot exist on Windows or macOS, which made `make dev-up` fail there while looking like a missing dependency |
 | README template documents per-platform commands | `templates/README.md.template` names WSL2, the `dev-up.py` launcher, the OS-independent `docker compose up` path, and the `git reset --hard` CRLF remedy, with a Troubleshooting TOC entry — without it a Windows or macOS reader follows the POSIX quick start, hits a `make` error, and has no documented alternative |
+| branch gate enforces the documented branch model | `templates/.github/workflows/branch-gate.yml.template` accepts every branch type `AGENTS.md` documents, requires the issue number in the branch name, and lets `dev` target `main` — the release pull request's head branch *is* `dev`, so a gate demanding a `release/` prefix blocks the library's own release flow, and a port of the reference project's `feature\|fix\|hotfix` regex rejects every `feat/` branch the library documents |
+| Apache license template is complete | `templates/LICENSE-APACHE.template` carries all nine sections, the `END OF TERMS AND CONDITIONS` marker, and the appendix with a filled copyright line — a copy truncated after section 9 still opens and reads complete, and what it drops is the appendix, which is where the attribution boilerplate lives |
+| license templates ship their attribution | `templates/NOTICE.template` ships beside `templates/LICENSE-APACHE.template` and names the Apache License, Version 2.0 — Apache-2.0 section 4 requires the attribution to travel with the distribution, and the NOTICE is the small file that ends up in the release archive while the long license text does not |
+| README points at a shipped license | `templates/README.md.template` links `LICENSE`, `templates/LICENSE.template` exists, and the license section's placeholder follows the documented lowercase-hyphenated shape — the template used to link a file the library never shipped, and a placeholder the copying tooling does not recognise is left in the published README |
+| branch gate guidance ships in both tiers | `AGENTS.md` and its template both name the gate, call it a guard rail and not a lock, and warn against requiring the CI check on `dev` — a gate that ships as a file but is documented in neither tier is a file nobody turns on, and a required check an administrator can override is not protection |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
 Every check here guards a failure mode that is otherwise silent — a rule that looks shipped but is not, a run that looks green but executed nothing. The last row guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
@@ -256,6 +265,38 @@ main          ← release merges
 - Feature branches: `feat/<issue>-<slug>` → merge to `dev`
 - Release: `dev` → `main` (PR)
 - Hotfixes: `fix/<issue>-<slug>` → merge to `dev`, cherry-pick to `main` if urgent
+
+### Branch gate
+
+`.github/workflows/branch-gate.yml` fails a pull request whose branch does not
+follow the model above, so the author finds out before a reviewer does. It is a
+**guard rail, not a lock**: an administrator can override a failed required
+check, and a check nobody blocks on is noise. Branch protection (below) is the
+control; the gate is the feedback.
+
+### Repository settings (configure by hand)
+
+These live in the repository settings, not in a file, so nothing in this repo
+can set them for you. Verify them once after a transfer.
+
+**Branch protection** (Settings → Branches → Rules):
+
+- `dev`: require a pull request, and require the **Branch gate** check. Do
+  *not* require the CI check here — CI runs on release pull requests only, so
+  a required check that never runs leaves every pull request waiting forever.
+- `main`: require a pull request, and require both **Validate** and **Branch
+  gate**. Do not allow deletions: `dev` is the head of the release pull
+  request, so deleting it with `--delete-branch` breaks every future pull
+  request's base.
+
+**Other settings worth turning on:**
+
+- Secret scanning and push protection (Settings → Code security). A pushed
+  token stays in the history even after it is deleted.
+- Tag protection for `v*`, so a published release tag cannot be moved.
+- Dependabot targeting `dev` — see `templates/dependabot.yml.template`. This
+  repo does not run Dependabot against itself; a project that does needs the
+  config in its own `.github/dependabot.yml`.
 
 ### Milestones
 

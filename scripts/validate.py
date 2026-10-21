@@ -139,7 +139,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
         "<run-migrations>",
     ],
     "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<github-repo-url>", "<backend-directory>", "<frontend-directory>"],
-    "templates/README.md.template": ["<project-name>", "<github-repo-url>"],
+    "templates/README.md.template": ["<project-name>", "<github-repo-url>", "<license>", "<license-name>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",
@@ -171,6 +171,10 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
     "templates/scripts/dev-sandbox-rc.sh.template": ["<project-name>"],
     "templates/WORKFLOW_PROMPT.dev.md.template": ["<type>", "<issue-number>", "<slug>", "<description>", "<pr-number>"],
+    "templates/.github/workflows/branch-gate.yml.template": ["<type>", "<issue-number>", "<slug>"],
+    "templates/LICENSE.template": ["<year>", "<copyright-holder>"],
+    "templates/LICENSE-APACHE.template": ["<year>", "<copyright-holder>"],
+    "templates/NOTICE.template": ["<project-name>", "<year>", "<copyright-holder>", "<dependency-name>", "<dependency-url>"],
 }
 
 # Templates that are intentionally project-agnostic. Listing them keeps the
@@ -1836,13 +1840,20 @@ def check_shipped_workflows_trigger_by_class() -> list[str]:
     real, so nothing reads as broken.
 
     A *release* workflow is the one legitimate exception: it must fire when a
-    `v*` tag is pushed, because that is what publishes the binaries. Two classes
-    therefore have two different rules, decided by filename:
+    `v*` tag is pushed, because that is what publishes the binaries. A *branch
+    gate* is the other: it checks a pull request's branches, so it fires on
+    pull requests and nowhere else. Three classes therefore have three
+    different rules, decided by filename:
 
-      - `ci*.yml*`      → `pull_request:` targeting `main`, plus `workflow_dispatch:`,
-                          and **never** any `push:` trigger.
-      - `release*.yml*` → `push:` scoped to `tags:` (`v*`), plus `workflow_dispatch:`,
-                          and **never** a branch push or a `pull_request:` trigger.
+      - `ci*.yml*`       → `pull_request:` targeting `main`, plus `workflow_dispatch:`,
+                           and **never** any `push:` trigger.
+      - `release*.yml*`  → `push:` scoped to `tags:` (`v*`), plus `workflow_dispatch:`,
+                           and **never** a branch push or a `pull_request:` trigger.
+      - `branch-gate*`   → `pull_request:` targeting `dev` and `main`, **never** a
+                           `push:` trigger, and **never** `workflow_dispatch:` —
+                           a manual run has no pull request, so it has no head or
+                           base branch to check and the job fails for a reason
+                           that has nothing to do with the author's work.
 
     The class is read from the filename, so a workflow cannot opt itself into
     the looser rule by being renamed — and a release workflow that grew a
@@ -1859,6 +1870,7 @@ def check_shipped_workflows_trigger_by_class() -> list[str]:
     for rel in files:
         name = Path(rel).name
         is_release = name.startswith("release")
+        is_gate = name.startswith("branch-gate")
         on_block = top_level_block((ROOT / rel).read_text(), "on:")
         if on_block is None:
             failures.append(f"{rel}: no top-level `on:` trigger block")
@@ -1896,6 +1908,30 @@ def check_shipped_workflows_trigger_by_class() -> list[str]:
                     f"{rel}: has a `pull_request:` trigger — a release workflow publishes "
                     f"binaries, and a PR is not a publish event"
                 )
+        elif is_gate:
+            if has_push:
+                failures.append(
+                    f"{rel}: triggers on `push:` — the gate checks a pull request's head "
+                    f"branch against its base branch, and a push has no base branch"
+                )
+            if not has_pull_request:
+                failures.append(
+                    f"{rel}: no `pull_request:` trigger — the gate exists to check a pull "
+                    f"request's head branch"
+                )
+            else:
+                for branch in ("dev", "main"):
+                    if not re.search(rf"(?m)^\s+branches:.*\b{branch}\b", on_block):
+                        failures.append(
+                            f"{rel}: `pull_request:` does not target `{branch}` — the gate "
+                            f"would never see a pull request to it"
+                        )
+            if has_dispatch:
+                failures.append(
+                    f"{rel}: has a `workflow_dispatch:` trigger — a manual run has no pull "
+                    f"request, so there is no head or base branch to check, and the job "
+                    f"fails for a reason that has nothing to do with the author's work"
+                )
         else:
             if has_push:
                 failures.append(
@@ -1910,7 +1946,7 @@ def check_shipped_workflows_trigger_by_class() -> list[str]:
                     f"CI would run on feature PRs too"
                 )
 
-        if not has_dispatch:
+        if not has_dispatch and not is_gate:
             failures.append(
                 f"{rel}: no `workflow_dispatch:` trigger — the run could not be started by hand"
             )
@@ -2526,6 +2562,302 @@ def check_readme_points_at_releases() -> list[str]:
     return failures
 
 
+def check_branch_gate_enforces_documented_branch_model() -> list[str]:
+    """The shipped branch gate must enforce the branch types the docs describe.
+
+    The branch model is documented in `AGENTS.md` and `workflow.md`: feature
+    branches merge into `dev`, and `dev` merges into `main` as a release. A
+    gate whose regex nobody compares against that list is a gate that rejects
+    the project's own convention — the copy this one was modelled on accepts
+    `feature|fix|hotfix`, and a naive port of it fails every `feat/` branch
+    this library documents.
+
+    The main pattern is the other half of the trap: the release pull request
+    runs `dev` → `main`, so its *head* branch is `dev` itself. A main pattern
+    that demands a `release/` prefix blocks the library's own release flow,
+    and the one place it shows up is a release nobody can cut.
+    """
+    failures: list[str] = []
+    gate_rel = "templates/.github/workflows/branch-gate.yml.template"
+    gate_path = ROOT / gate_rel
+    if not gate_path.exists():
+        return [f"{gate_rel}: missing — the branch model is documented but not enforced"]
+
+    # The documented branch types are the source of truth. Read them from the
+    # reference `AGENTS.md` and the template it is copied from, rather than
+    # hardcoding the list here, so a change to the convention has to be made in
+    # one place -- and so this check fails loudly if the line it reads is ever
+    # reworded, instead of comparing against a stale copy of it.
+    documented_by_tier: dict[str, set[str]] = {}
+    for rel in ("AGENTS.md", "templates/AGENTS.md.template"):
+        for line in (ROOT / rel).read_text().splitlines():
+            if "Branch types:" in line:
+                documented_by_tier[rel] = set(re.findall(r"`([a-z][a-z0-9-]*)/`", line))
+                break
+    if not documented_by_tier:
+        return [
+            "AGENTS.md: no `Branch types:` line found — this check compares the gate "
+            "against the documented branch types, and with none to compare it would "
+            "pass on any gate at all"
+        ]
+    for rel, types in documented_by_tier.items():
+        if not types:
+            return [
+                f"{rel}: the `Branch types:` line names no branch type — this check "
+                f"compares the gate against the documented list, and with none to "
+                f"compare it would pass on any gate at all"
+            ]
+    tiers = list(documented_by_tier.values())
+    if any(types != tiers[0] for types in tiers[1:]):
+        failures.append(
+            "AGENTS.md and templates/AGENTS.md.template document different branch types — "
+            "the gate can only enforce one list, so the two tiers have to agree on it"
+        )
+    documented = set().union(*tiers)
+
+    env_block = top_level_block(gate_path.read_text(), "env:")
+    if env_block is None:
+        return [f"{gate_rel}: no top-level `env:` block — the branch patterns are not there"]
+
+    def pattern_of(key: str) -> str | None:
+        match = re.search(rf"(?m)^\s+{key}:\s*'([^']*)'", env_block)
+        return match.group(1) if match else None
+
+    dev_pattern = pattern_of("DEV_BRANCH_PATTERN")
+    main_pattern = pattern_of("MAIN_BRANCH_PATTERN")
+
+    if dev_pattern is None:
+        failures.append(f"{gate_rel}: no `DEV_BRANCH_PATTERN` — the gate does not say which branches may target `dev`")
+    else:
+        try:
+            accepts = {
+                branch_type: re.match(dev_pattern, f"{branch_type}/1-example") is not None
+                for branch_type in documented
+            }
+        except re.error as exc:
+            failures.append(f"{gate_rel}: `DEV_BRANCH_PATTERN` is not a valid regular expression: {exc}")
+        else:
+            for branch_type, ok in sorted(accepts.items()):
+                if not ok:
+                    failures.append(
+                        f"{gate_rel}: `DEV_BRANCH_PATTERN` does not accept the documented "
+                        f"`{branch_type}/` branch type — a gate that rejects the project's own "
+                        f"convention blocks every PR it is meant to guard"
+                    )
+        if "[0-9]+" not in dev_pattern:
+            failures.append(
+                f"{gate_rel}: `DEV_BRANCH_PATTERN` does not require an issue number — the "
+                f"branch naming convention is `<type>/<issue-number>-<slug>`, and without the "
+                f"number the branch-to-issue link is optional"
+            )
+        # The other direction: the gate must not accept a branch type the
+        # project no longer documents. A gate that is a superset of the
+        # documented model is stale — it still permits a type nobody uses,
+        # which is how a gate quietly stops describing the model it enforces.
+        group = re.search(r"\(([^()]*)\)", dev_pattern)
+        if group is None:
+            failures.append(
+                f"{gate_rel}: `DEV_BRANCH_PATTERN` does not name its branch types in a "
+                f"single group — without one the accepted types cannot be compared against "
+                f"the documented list, and the check would pass on any superset"
+            )
+        else:
+            accepted = {alt for alt in group.group(1).split("|") if alt}
+            for extra in sorted(accepted - documented):
+                failures.append(
+                    f"{gate_rel}: `DEV_BRANCH_PATTERN` accepts `{extra}/`, which the "
+                    f"documented branch types do not include — a gate that is a superset of "
+                    f"the model is stale"
+                )
+
+    if main_pattern is None:
+        failures.append(f"{gate_rel}: no `MAIN_BRANCH_PATTERN` — the gate does not say which branches may target `main`")
+    else:
+        try:
+            accepts_dev = re.match(main_pattern, "dev") is not None
+            rejects_feature = re.match(main_pattern, "feat/1-example") is None
+        except re.error as exc:
+            failures.append(f"{gate_rel}: `MAIN_BRANCH_PATTERN` is not a valid regular expression: {exc}")
+        else:
+            if not accepts_dev:
+                failures.append(
+                    f"{gate_rel}: `MAIN_BRANCH_PATTERN` does not accept `dev` — the release "
+                    f"pull request runs `dev` → `main`, so `dev` is its head branch, and a "
+                    f"pattern that rejects it blocks the library's own release flow"
+                )
+            if not rejects_feature:
+                failures.append(
+                    f"{gate_rel}: `MAIN_BRANCH_PATTERN` accepts a feature branch — feature "
+                    f"branches merge into `dev`, not straight into `main`"
+                )
+    return failures
+
+
+def check_apache_license_template_is_complete() -> list[str]:
+    """The Apache-2.0 template must carry the whole license, not a truncated copy.
+
+    A copy that stops at section 9 is easy to miss: the terms read complete,
+    the file opens correctly, and every automated check that only looks for
+    "Apache License" passes. What is missing is the `END OF TERMS AND
+    CONDITIONS` marker and the appendix — and the appendix is where the
+    boilerplate notice and the copyright line live. Ship that truncation and a
+    project attributes its dependencies with a license that stops mid-document.
+
+    So the check is structural: every numbered section, the end marker, and
+    the appendix have to be present, and the appendix's copyright line has to
+    carry the template's placeholders rather than the bracketed fields the
+    upstream text ships with.
+    """
+    rel = "templates/LICENSE-APACHE.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    text = path.read_text()
+    failures: list[str] = []
+    required = [
+        "Apache License",
+        "Version 2.0, January 2004",
+        "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
+        "1. Definitions.",
+        "2. Grant of Copyright License.",
+        "3. Grant of Patent License.",
+        "4. Redistribution.",
+        "5. Submission of Contributions.",
+        "6. Trademarks.",
+        "7. Disclaimer of Warranty.",
+        "8. Limitation of Liability.",
+        "9. Accepting Warranty or Additional Liability.",
+        "END OF TERMS AND CONDITIONS",
+        "APPENDIX: How to apply the Apache License to your work.",
+    ]
+    for marker in required:
+        if marker not in text:
+            failures.append(
+                f"{rel}: does not contain {marker!r} — the license text is truncated, and "
+                f"the missing part is where the attribution boilerplate lives"
+            )
+    if "Copyright <year> <copyright-holder>" not in text:
+        failures.append(
+            f"{rel}: the appendix does not carry the filled-in copyright line — the upstream "
+            f"text ships `Copyright [yyyy] [name of copyright owner]`, and a template that "
+            f"keeps the brackets gives every project that copies it an unresolved field"
+        )
+    return failures
+
+
+def check_license_templates_ship_their_attribution() -> list[str]:
+    """A NOTICE file must ship with the license text it attributes.
+
+    Apache-2.0 section 4 requires the attribution notices of the licenses it
+    governs to be reproduced in the distribution. A NOTICE that names an
+    Apache-licensed dependency without the Apache-2.0 text beside it is half
+    that obligation — and it is the half that gets forgotten, because the
+    NOTICE is small and the license file is long, so only the NOTICE ends up
+    in the release archive.
+    """
+    failures: list[str] = []
+    notice = ROOT / "templates/NOTICE.template"
+    apache = ROOT / "templates/LICENSE-APACHE.template"
+    if not notice.exists():
+        failures.append("templates/NOTICE.template: missing — the attribution file for Apache-licensed dependencies is not shipped")
+    if not apache.exists():
+        failures.append("templates/LICENSE-APACHE.template: missing — the license text a NOTICE attributes to is not shipped")
+    if notice.exists() and apache.exists():
+        if "Apache License, Version 2.0" not in notice.read_text():
+            failures.append(
+                "templates/NOTICE.template: does not name the Apache License, Version 2.0 — "
+                "a NOTICE that attributes a dependency without naming the license version "
+                "does not discharge the attribution duty it exists to discharge"
+            )
+    return failures
+
+
+def check_readme_points_at_a_shipped_license() -> list[str]:
+    """A license link in the README template must resolve to a shipped file.
+
+    The README template carries a license badge and a `See [LICENSE](LICENSE)`
+    footer. Both point at a file in the project root — a file the reader will
+    look for, and one the template has to provide. A template that links to a
+    LICENSE it never ships produces a project with a broken link and a missing
+    license, and the link is the only evidence either is wrong.
+
+    The license *name* in that section has to be a placeholder the copying
+    tooling recognises. The convention everywhere else in this library is
+    `<lowercase-hyphenated>`; a token like `<License name>` breaks it, and a
+    copy that leaves it in place ships a README whose license line reads
+    `<License name>` to every reader.
+    """
+    failures: list[str] = []
+    readme = ROOT / "templates/README.md.template"
+    license_template = ROOT / "templates/LICENSE.template"
+    if not readme.exists():
+        return ["templates/README.md.template: missing"]
+    if not license_template.exists():
+        return [
+            "templates/LICENSE.template: missing — the README template links to a LICENSE "
+            "file that the library never ships, so a copied project has a broken link and "
+            "no license at all"
+        ]
+
+    text = readme.read_text()
+    section = re.search(r"^## License\s*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if section is None:
+        failures.append("templates/README.md.template: no `## License` section — the reader is never told how the project is licensed")
+        return failures
+
+    for token in re.findall(r"<[^>\n]{1,60}>", section.group(1)):
+        if not re.fullmatch(r"<[a-z][a-z0-9-]*>", token):
+            failures.append(
+                f"templates/README.md.template: the license section uses {token!r}, which is "
+                f"not the documented placeholder shape — the convention is "
+                f"`<lowercase-hyphenated>`, and a token the copying tooling does not "
+                f"recognise is left in the published README"
+            )
+    return failures
+
+
+def check_branch_gate_guidance_ships_in_both_tiers() -> list[str]:
+    """The branch-gate guidance must be in the reference and in the template.
+
+    A gate that ships as a workflow file but is documented in neither tier is
+    a file nobody knows to turn on — and a check nothing points at is a check
+    that never runs.
+
+    The guidance also has to carry the two facts that make it usable. The first
+    is that a gate is not a lock: a required status check can be overridden by
+    an administrator, so a project that believes the gate protects it believes
+    something false. The second is that requiring the CI check on `dev` blocks
+    every pull request forever, because CI runs on release pull requests only
+    — a required check that never runs is a pull request that never merges.
+    """
+    failures: list[str] = []
+    for rel in ("AGENTS.md", "templates/AGENTS.md.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        text = path.read_text()
+        if "branch-gate" not in text:
+            failures.append(
+                f"{rel}: does not mention the branch gate — the workflow ships, but nothing "
+                f"in the file a reader consults says to turn it on"
+            )
+        if "guard rail, not a lock" not in text:
+            failures.append(
+                f"{rel}: does not say the gate is a guard rail and not a lock — a required "
+                f"check an administrator can override is not protection, and describing it as "
+                f"one leaves the project believing it is protected when it is not"
+            )
+        if "required check that never runs" not in text:
+            failures.append(
+                f"{rel}: does not warn against requiring the CI check on `dev` — CI runs on "
+                f"release pull requests only, so that requirement leaves every pull request "
+                f"waiting forever"
+            )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -2574,6 +2906,11 @@ CHECKS = [
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),
     ("README points readers to Releases", check_readme_points_at_releases),
+    ("branch gate enforces the documented branch model", check_branch_gate_enforces_documented_branch_model),
+    ("Apache license template is complete", check_apache_license_template_is_complete),
+    ("license templates ship their attribution", check_license_templates_ship_their_attribution),
+    ("README points at a shipped license", check_readme_points_at_a_shipped_license),
+    ("branch gate guidance ships in both tiers", check_branch_gate_guidance_ships_in_both_tiers),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 
