@@ -1,12 +1,25 @@
 # Python component Makefile fragment (consumed by root Makefile)
+#
+# A gate that cannot fail is worse than no gate: it is reported as passing
+# while the tests are red. Every check below propagates its exit code, and
+# nothing is sent to /dev/null -- the reason for a failure stays visible.
 .PHONY: check
 check:
 	@if command -v uv >/dev/null 2>&1; then \
-		uv sync --locked 2>/dev/null || uv sync; \
-		uv run pytest 2>/dev/null || true; \
-		(uv run ruff check . 2>/dev/null || uv run flake8 . 2>/dev/null || true); \
+		set -e; \
+		uv sync --locked; \
+		uv run pytest; \
+		if uv run ruff --version >/dev/null 2>&1; then \
+			uv run ruff check .; \
+		elif uv run flake8 --version >/dev/null 2>&1; then \
+			uv run flake8 .; \
+		else \
+			echo "no linter configured -- add ruff or flake8 to the dev dependencies"; \
+		fi; \
 	elif command -v pytest >/dev/null 2>&1; then \
-		pytest 2>/dev/null || true; \
+		set -e; \
+		pytest; \
 	else \
-		@echo "python tooling not found; skipping python checks"; \
+		echo "ERROR: neither uv nor pytest is installed -- this component's checks did not run." >&2; \
+		exit 1; \
 	fi

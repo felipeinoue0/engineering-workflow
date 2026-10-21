@@ -1,19 +1,21 @@
 # Go component Makefile fragment (consumed by root Makefile)
 #
-# Unlike the other fragments, this one does NOT swallow failures with `|| true`.
 # gofmt, vet, test, and build are the gate -- a check that cannot fail is worse
-# than no check, because it is reported as passing.
+# than no check, because it is reported as passing. Every command below
+# propagates its exit code, and nothing is sent to /dev/null: the reason for a
+# failure stays visible.
 .PHONY: check
 check:
-	@if command -v go >/dev/null 2>&1; then \
-		out="$$(gofmt -l .)"; \
-		if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi; \
-		go vet ./...; \
-		go test ./...; \
-		go build ./...; \
-	else \
-		echo "go not found; skipping go checks"; \
-	fi
+	@if ! command -v go >/dev/null 2>&1; then \
+		echo "ERROR: go is not installed -- this component's checks did not run." >&2; \
+		exit 1; \
+	fi; \
+	set -e; \
+	out="$$(gofmt -l .)"; \
+	if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi; \
+	go vet ./...; \
+	go test ./...; \
+	go build ./...
 
 # ---------------------------------------------------------------------------
 # Release packaging

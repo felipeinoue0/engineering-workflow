@@ -1,4 +1,11 @@
 # Generic component Makefile fragment (consumed by root Makefile)
+#
+# A gate that cannot fail is worse than no gate: it is reported as passing
+# while nothing was checked. This fragment therefore fails loudly until the
+# component defines its own checks.
 .PHONY: check
 check:
-	@echo "No check defined for this component; edit its Makefile to add checks."
+	@echo "ERROR: no checks are defined for this component -- nothing was checked." >&2; \
+	echo "       Edit this component's Makefile and add its checks, or remove it" >&2; \
+	echo "       from COMPONENTS in the root Makefile." >&2; \
+	exit 1

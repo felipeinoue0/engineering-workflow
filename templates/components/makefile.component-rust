@@ -1,8 +1,9 @@
 # Rust component Makefile fragment (consumed by root Makefile)
 #
-# Unlike the other fragments, this one does NOT swallow failures with `|| true`.
 # rustfmt, clippy, test, and build are the gate -- a check that cannot fail is
-# worse than no check, because it is reported as passing.
+# worse than no check, because it is reported as passing. Every command below
+# propagates its exit code, and nothing is sent to /dev/null: the reason for a
+# failure stays visible.
 #
 # `--locked` is what makes the gate meaningful: it fails when Cargo.lock is
 # missing or stale, so the check runs against exactly the reviewed dependency
@@ -10,10 +11,13 @@
 .PHONY: check
 check:
 	@if ! command -v cargo >/dev/null 2>&1; then \
-		echo "cargo not found; skipping Rust checks"; \
+		echo "ERROR: cargo is not installed -- this component's checks did not run." >&2; \
+		exit 1; \
 	elif [ ! -f Cargo.toml ]; then \
-		echo "no Cargo.toml here yet -- Rust checks SKIPPED (skipped is not passed)"; \
+		echo "ERROR: no Cargo.toml in this directory -- this component's checks did not run." >&2; \
+		exit 1; \
 	else \
+		set -e; \
 		cargo fmt --check; \
 		cargo clippy --locked --all-targets -- -D warnings; \
 		cargo test --locked; \

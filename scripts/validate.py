@@ -686,6 +686,102 @@ CONFIG_POINTER_RE = re.compile(r"`([A-Z][A-Z0-9_]{2,})`")
 CONFIG_DEFINITION_SITES = ["AGENTS.md", "templates/AGENTS.md.template"]
 
 
+def markdown_list_items(text: str) -> list[tuple[int, str]]:
+    """Return (line number, item text) for every markdown list item.
+
+    A list item can wrap over several physical lines, so the item's text is
+    joined before it is inspected: a rule that spans two lines is still one
+    rule, and a check that looked at one physical line would miss half of it.
+    """
+    items: list[tuple[int, str]] = []
+    start = 0
+    current: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if re.match(r"^\s*[-*]\s+", line):
+            if current:
+                items.append((start, " ".join(current)))
+            start = lineno
+            current = [line.strip().lstrip("-*").strip()]
+        elif current and line.strip() and not line.lstrip().startswith("#"):
+            current.append(line.strip())
+        elif current:
+            items.append((start, " ".join(current)))
+            current = []
+    if current:
+        items.append((start, " ".join(current)))
+    return items
+
+
+def check_agent_prompts_agree_with_the_testing_instruction() -> list[str]:
+    """A shipped agent prompt must not forbid what the testing instruction requires.
+
+    `testing.md` draws one line: a third-party production API is never called
+    from a test, while a *local* service the project starts itself is how an
+    integration suite gets its dependencies, and the instruction says to start
+    it. An agent prompt that says "do NOT call real external services from
+    tests" forbids both, so the agent reading it has two defensible readings
+    and no way to choose — mock the local Postgres, or treat "start them
+    before running the full suite" as forbidden.
+
+    The check is deliberately narrow, because a check that compared two prose
+    files semantically would be a check nobody could keep green: where a
+    prompt tells the agent to mock a service, it has to say which side of the
+    line it means.
+    """
+    failures: list[str] = []
+
+    # A prompt that talks about mocking, or about a service/API that is real,
+    # is a prompt that draws a line. It has to say which side of the line it
+    # means.
+    ambiguous = ("external service", "real service", "live service")
+    triggers = ambiguous + ("mock", "real api", "live api")
+
+    def scan_prompts(pattern: str) -> None:
+        for path in sorted(glob.glob(str(ROOT / pattern))):
+            rel = os.path.relpath(path, ROOT)
+            for lineno, item in markdown_list_items(Path(path).read_text()):
+                lowered = item.lower()
+                if not any(trigger in lowered for trigger in triggers):
+                    continue
+                if any(term in lowered for term in ambiguous):
+                    # "External service" swallows the local one, so naming
+                    # only the production side still forbids both.
+                    ok = "production" in lowered and "local service" in lowered
+                else:
+                    ok = "production" in lowered or "local service" in lowered
+                if ok:
+                    continue
+                failures.append(
+                    f"{rel}:{lineno}: tells the agent to mock a service without saying which — "
+                    f"`testing.md` forbids a third-party production API and requires a LOCAL "
+                    f"service the project starts itself to be started for an integration suite; "
+                    f"a rule that forbids both leaves the agent with two readings"
+                )
+
+    scan_prompts(".opencode/agents/*.md")
+    scan_prompts("templates/.opencode/agents/*.md.template")
+
+    # The instruction the prompts point at has to carry the line as well, in
+    # the same two terms.
+    for rel in (
+        ".opencode/instructions/testing.md",
+        "templates/.opencode/instructions/testing.md.template",
+    ):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        lowered = path.read_text().lower()
+        for term in ("production api", "local service"):
+            if term not in lowered:
+                failures.append(
+                    f"{rel}: does not name `{term}` — the agent prompts point at this file for "
+                    f"the rule, and a rule that names only one side of the line cannot be "
+                    f"agreed with"
+                )
+    return failures
+
+
 def check_instruction_config_pointers_resolve() -> list[str]:
     """A constant the instructions tell an agent to look up must actually be defined.
 
@@ -954,6 +1050,17 @@ def check_ci_template_paths_match_working_directory() -> list[str]:
     return failures
 
 
+# An install command that resolves dependencies without the lockfile. The
+# unlocked form re-resolves and REWRITES the lockfile on the runner, so the
+# run tests a dependency set nobody reviewed -- and the run still passes.
+# `uv sync --locked` and `npm ci` are the locked forms and are not matched;
+# `uv sync` and `npm install` are the unlocked ones.
+UNLOCKED_INSTALL_RE = re.compile(
+    r"(?<![\w-])(?:uv\s+sync|npm\s+install|pip\s+install|yarn\s+install|pnpm\s+install)"
+    r"(?!\s+--(?:locked|frozen))"
+)
+
+
 def check_ci_template_uses_locked_installs() -> list[str]:
     """Every shipped workflow must install from lockfiles.
 
@@ -964,6 +1071,15 @@ def check_ci_template_uses_locked_installs() -> list[str]:
     ones, and the ecosystem is read from the filename rather than from an
     exact name, so a `release.<ecosystem>.yml.template` is covered by the same
     rule as its `ci.` sibling.
+
+    The rule has two halves, and the second is the one a presence check
+    misses: a step may not *fall back* to the unlocked form.
+    `uv sync --locked || uv sync` contains the locked command, so it
+    satisfies a presence check and still re-resolves and rewrites the lockfile
+    when the two have drifted -- the exact case the locked form exists to fail
+    on. The component fragments are held to the same rule: a local
+    `make check` that re-resolves dependencies tests a set nobody reviewed
+    either.
     """
     failures = []
     for rel in sorted(glob.glob("templates/.github/workflows/*.yml*")):
@@ -998,6 +1114,31 @@ def check_ci_template_uses_locked_installs() -> list[str]:
                 failures.append(
                     f"{rel}: runs `go get` — it rewrites go.mod/go.sum on the runner, so the "
                     f"published binary is built from a dependency set nobody committed"
+                )
+        for line in active.splitlines():
+            match = UNLOCKED_INSTALL_RE.search(line)
+            if match:
+                failures.append(
+                    f"{rel}: installs unlocked (`{match.group(0)}`) — the unlocked form "
+                    f"re-resolves and rewrites the lockfile on the runner, so the run passes "
+                    f"against a dependency set nobody reviewed; use the locked form and let a "
+                    f"drifted lockfile fail"
+                )
+
+    # The component fragments install too, and a local gate that re-resolves
+    # dependencies is the same defect in a different place.
+    for path in sorted(glob.glob("templates/components/makefile.component-*")):
+        rel = os.path.relpath(path, ROOT)
+        recipe = makefile_recipe(Path(path).read_text(), "check")
+        if recipe is None:
+            continue
+        for line in recipe.splitlines():
+            match = UNLOCKED_INSTALL_RE.search(line)
+            if match:
+                failures.append(
+                    f"{rel}: installs unlocked (`{match.group(0)}`) — the unlocked form "
+                    f"re-resolves and rewrites the lockfile, so the local gate passes against "
+                    f"a dependency set nobody reviewed; use the locked form"
                 )
     return failures
 
@@ -2858,6 +2999,142 @@ def check_branch_gate_guidance_ships_in_both_tiers() -> list[str]:
     return failures
 
 
+# --------------------------------------------------------------------------
+# A shipped gate must fail when the check behind it fails.
+# --------------------------------------------------------------------------
+
+# The phrases a gate uses to admit that its checks did not run. A gate that
+# skipped its work has to say so AND fail: "skipped is not passed".
+SKIPPED_GATE_MARKERS = ("did not run", "nothing was checked")
+
+
+def makefile_recipe(text: str, target: str) -> str | None:
+    """Return a Makefile target's recipe, or None when the target has none.
+
+    A recipe is the tab-indented block under a target's rule. The block ends
+    at the first line that is not tab-indented, so the next target's recipe
+    is never swept into this one, and a `$(shell ...)` in a variable
+    assignment is never mistaken for part of a recipe.
+    """
+    recipe: list[str] = []
+    capturing = False
+    for line in text.splitlines():
+        if capturing:
+            if line.startswith("\t"):
+                recipe.append(line)
+            else:
+                break
+        elif re.match(rf"^{re.escape(target)}\s*:", line):
+            capturing = True
+    return "\n".join(recipe) if recipe else None
+
+
+def check_shipped_gates_cannot_swallow_failures() -> list[str]:
+    """A shipped gate must fail when the check behind it fails.
+
+    Four ways a shipped gate reports a pass it never earned, all of them
+    silent because the command still exits 0:
+
+    - `|| true` — the check's failure is discarded;
+    - `2>/dev/null` — the reason for the failure is thrown away, so even a
+      gate that fails shows the reader nothing;
+    - a skip branch that prints "skipping" and exits 0 — nothing ran, and
+      the run reads as green;
+    - an aggregator that returns the status of its last component — a backend
+      that fails followed by a frontend that passes reports a green
+      `make check`.
+
+    The first three shipped in the per-stack CI templates and the component
+    fragments, the fourth in the root Makefile template. A gate that cannot
+    fail is worse than no gate: it is reported as passing.
+    """
+    failures: list[str] = []
+
+    def scan(rel: str, label: str, text: str) -> None:
+        if re.search(r"\|\|\s*true\b", text):
+            failures.append(
+                f"{rel}: {label} contains `|| true` — the check's failure is discarded, so a "
+                f"red suite is reported as a pass"
+            )
+        if "2>/dev/null" in text:
+            failures.append(
+                f"{rel}: {label} sends stderr to /dev/null — the reason for a failure is "
+                f"hidden, so a reader cannot tell what broke"
+            )
+
+    # 1. Every shipped workflow step.
+    for path in sorted(glob.glob(str(ROOT / "templates/.github/workflows/*.yml*"))):
+        rel = os.path.relpath(path, ROOT)
+        active = extract_active_yaml_block(Path(path).read_text(), "jobs:")
+        if not active.strip():
+            failures.append(f"{rel}: no active `jobs:` block — the workflow cannot run")
+            continue
+        scan(rel, "an active step", active)
+
+    # 2. Every component fragment: a `check` recipe that cannot fail.
+    #    A message that admits the checks did not run must be followed by a
+    #    non-zero exit *in the same shell branch*. Searching the whole recipe
+    #    is too loose: an `exit 1` belonging to a different branch would
+    #    satisfy it, and the branch that skipped the work would still exit 0.
+    pattern = "(?:" + "|".join(re.escape(marker) for marker in SKIPPED_GATE_MARKERS) + ")"
+    branch_end = re.compile(r"\b(?:elif|else|fi)\b")
+    for path in sorted(glob.glob(str(ROOT / "templates/components/makefile.component-*"))):
+        rel = os.path.relpath(path, ROOT)
+        recipe = makefile_recipe(Path(path).read_text(), "check")
+        if recipe is None:
+            failures.append(f"{rel}: no `check` recipe — a component without a gate is not a gate")
+            continue
+        scan(rel, "its `check` recipe", recipe)
+        for match in re.finditer(pattern, recipe):
+            window = recipe[match.start():]
+            boundary = branch_end.search(window)
+            if boundary:
+                window = window[: boundary.start()]
+            if not re.search(r"\bexit\s+[1-9][0-9]*\b", window):
+                failures.append(
+                    f"{rel}: `check` says its checks did not run but does not exit non-zero in "
+                    f"that branch — a skipped gate reads as a pass"
+                )
+
+    # 3. The root aggregator: it must collect a component's failure and
+    #    return it, not return the status of its last iteration.
+    rel = "templates/Makefile.template"
+    recipe = makefile_recipe((ROOT / rel).read_text(), "check")
+    if recipe is None:
+        failures.append(f"{rel}: no `check` recipe — the root Makefile has no gate")
+    else:
+        scan(rel, "its `check` recipe", recipe)
+        calls = re.findall(r"\$\(MAKE\)[^;]*", recipe)
+        if not calls:
+            failures.append(f"{rel}: `check` runs no component's checks — the root gate is empty")
+        for call in calls:
+            collected = re.search(r"\|\|\s*([A-Za-z_][A-Za-z0-9_]*)=1\b", call)
+            if not collected:
+                failures.append(
+                    f"{rel}: `check` runs `{call.strip()}` without collecting its status — the "
+                    f"exit status of a `for` loop is its LAST iteration's, so a backend that "
+                    f"fails followed by a frontend that passes reports a green run"
+                )
+                continue
+            variable = collected.group(1)
+            if not re.search(rf"exit\s+\$\${re.escape(variable)}\b", recipe):
+                failures.append(
+                    f"{rel}: `check` collects failures into `${variable}` but does not return it "
+                    f"— the gate reports success after a component failed"
+                )
+
+    # 4. The reference Makefile in this repo models the shipped one, so its
+    #    `check` recipe is held to the same rule.
+    rel = "Makefile"
+    recipe = makefile_recipe((ROOT / rel).read_text(), "check")
+    if recipe is None:
+        failures.append(f"{rel}: no `check` recipe")
+    else:
+        scan(rel, "its `check` recipe", recipe)
+
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -2866,6 +3143,7 @@ CHECKS = [
     ("instruction templates keep their content", check_instruction_templates_keep_content),
     ("instruction templates share their placeholders", check_instruction_templates_share_placeholders),
     ("instruction config pointers resolve", check_instruction_config_pointers_resolve),
+    ("agent prompts agree with the testing instruction on services", check_agent_prompts_agree_with_the_testing_instruction),
     ("every agent has exactly one prompt source", check_agents_have_prompt_files),
     ("secret-file guard denies real secrets", check_secret_guard),
     ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),
@@ -2911,6 +3189,7 @@ CHECKS = [
     ("license templates ship their attribution", check_license_templates_ship_their_attribution),
     ("README points at a shipped license", check_readme_points_at_a_shipped_license),
     ("branch gate guidance ships in both tiers", check_branch_gate_guidance_ships_in_both_tiers),
+    ("shipped gates cannot swallow a failure", check_shipped_gates_cannot_swallow_failures),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 
