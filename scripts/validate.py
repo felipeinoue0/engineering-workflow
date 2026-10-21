@@ -19,9 +19,11 @@ import fnmatch
 import json
 import re
 import subprocess
+import shutil
 import sys
 import os
 import glob
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1775,6 +1777,79 @@ def check_makefile_has_opencode_upgrade() -> list[str]:
     return failures
 
 
+def _strip_ansi(text: str) -> str:
+    """Remove ANSI SGR escape sequences (the help recipe colours its output)."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
+def check_make_help_lists_target_names() -> list[str]:
+    """`make help` must still name the targets in a project that includes a file.
+
+    The shipped help recipe greps `$(MAKEFILE_LIST)`. That variable holds every
+    makefile make has read, and grep prefixes each matching line with the file
+    it came from — so a project whose Makefile includes another file
+    (`-include .env .env.local` is the ordinary way to load local config) prints
+    the file name where the target name should be, for every target. eznit's
+    help output listed no target names at all; the projects that do not include
+    another file never saw it, which is why it shipped.
+
+    The check runs the shipped recipe instead of reading it: a source-level
+    assertion would be satisfied by a comment that mentions the right
+    function, and the whole point is what the user sees.
+    """
+    if shutil.which("make") is None:
+        return None  # nothing to run the recipe with; the caller reports a skip
+
+    failures: list[str] = []
+    for rel in ("Makefile", "templates/Makefile.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+
+        # Placeholders are not valid make syntax in every position, and this
+        # check is about the help recipe, not about the template's variables.
+        body = re.sub(r"<[a-zA-Z0-9_-]+>", "placeholder", path.read_text())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # An included file is what breaks the bare $(MAKEFILE_LIST).
+            (work / "extra.mk").write_text("dummy:\n\t@true\n")
+            (work / "Makefile").write_text(body + "\n-include extra.mk\n")
+            try:
+                proc = subprocess.run(
+                    ["make", "-s", "help"],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                failures.append(f"{rel}: could not run `make help`: {exc}")
+                continue
+
+        if proc.returncode != 0:
+            failures.append(
+                f"{rel}: `make help` failed in a makefile that includes another file "
+                f"(exit {proc.returncode}): {proc.stderr.strip()[:200]}"
+            )
+            continue
+
+        listed = [
+            line.split()[0]
+            for line in _strip_ansi(proc.stdout).splitlines()
+            if line.split()
+        ]
+        if "opencode-upgrade" not in listed:
+            failures.append(
+                f"{rel}: `make help` does not list the target names — the first column holds "
+                f"{sorted(set(listed))[:4]!r} (expected `opencode-upgrade` among them). "
+                f"An included file makes $(MAKEFILE_LIST) hold more than one makefile, "
+                f"and grep then prefixes each match with the file it came from"
+            )
+    return failures
+
+
 def check_screenshot_harness_ships() -> list[str]:
     """Every project must be able to regenerate its README screenshots.
 
@@ -3170,6 +3245,7 @@ CHECKS = [
     ("env files are gitignored in both tiers", check_env_files_are_gitignored),
     ("no build artifacts are tracked", check_no_tracked_build_artifacts),
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
+    ("make help lists the target names in a project that includes a file", check_make_help_lists_target_names),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
     ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),

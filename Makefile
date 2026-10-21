@@ -17,7 +17,7 @@ PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/nul
 
 help:  ## Show available targets
 	@echo "Targets:"
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(firstword $(MAKEFILE_LIST)) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 check:  ## Validate the templates, configs, and regression guards
