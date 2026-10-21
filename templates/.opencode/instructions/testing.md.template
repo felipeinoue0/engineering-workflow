@@ -5,6 +5,7 @@
 - Tests are mandatory for new features and bug fixes
 - Write tests before or alongside implementation
 - Mock external services when possible — never call third-party production APIs in tests
+- A *local* service the project starts itself (Postgres, Redis via compose) is not a third-party API — start it and let an integration suite use it
 - Aim for critical path coverage, not 100% line coverage
 
 ### Gates and baselines
@@ -29,7 +30,7 @@ A gate is only worth having if it can fail.
 
 ### Prerequisites / Services
 
-- If integration tests require external services (e.g., Postgres, Redis, message queues), start them before running the full suite (e.g., `docker compose up -d`).
+- If integration tests require local services (e.g., Postgres, Redis, message queues), start them before running the full suite (e.g., `docker compose up -d`).
 - If services are optional for unit tests, document which commands run unit-only vs. integration suites in your project's `AGENTS.md`/`Makefile`.
 - Prefer running unit tests in isolation; keep integration tests opt-in or clearly labeled.
 

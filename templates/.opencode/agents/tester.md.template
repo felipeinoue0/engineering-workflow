@@ -30,7 +30,9 @@ in behaviour nobody agreed to, and that is harder to unpick than to write.
 
 ## Rules
 
-- Mock external services — never call a real third-party or production API in a test
+- Mock third-party and production APIs — never call one from a test. A local
+  service the project starts itself is not a third-party API: start it and let
+  an integration suite use it
 - Match the existing test layout and naming (see `.opencode/instructions/testing.md`)
 - Conventional commits: `feat:`, `fix:`, `test:`, `refactor:`, `chore:`
 - Do NOT create issues, branches, or PRs — the primary agent owns the GitHub
@@ -54,4 +56,5 @@ stack-specific.
 - Do NOT edit application source — that is the `backend`/`frontend` agent's job
 - Do NOT access secret files (`.env`, `.env.*`) without explicit permission
 - Do NOT commit secrets, credentials, or environment values
-- Do NOT call real external services from tests — mock them
+- Do NOT call a third-party or production API from a test — mock it instead (a
+  local service the project starts itself is not a third-party API)

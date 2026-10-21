@@ -686,6 +686,102 @@ CONFIG_POINTER_RE = re.compile(r"`([A-Z][A-Z0-9_]{2,})`")
 CONFIG_DEFINITION_SITES = ["AGENTS.md", "templates/AGENTS.md.template"]
 
 
+def markdown_list_items(text: str) -> list[tuple[int, str]]:
+    """Return (line number, item text) for every markdown list item.
+
+    A list item can wrap over several physical lines, so the item's text is
+    joined before it is inspected: a rule that spans two lines is still one
+    rule, and a check that looked at one physical line would miss half of it.
+    """
+    items: list[tuple[int, str]] = []
+    start = 0
+    current: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if re.match(r"^\s*[-*]\s+", line):
+            if current:
+                items.append((start, " ".join(current)))
+            start = lineno
+            current = [line.strip().lstrip("-*").strip()]
+        elif current and line.strip() and not line.lstrip().startswith("#"):
+            current.append(line.strip())
+        elif current:
+            items.append((start, " ".join(current)))
+            current = []
+    if current:
+        items.append((start, " ".join(current)))
+    return items
+
+
+def check_agent_prompts_agree_with_the_testing_instruction() -> list[str]:
+    """A shipped agent prompt must not forbid what the testing instruction requires.
+
+    `testing.md` draws one line: a third-party production API is never called
+    from a test, while a *local* service the project starts itself is how an
+    integration suite gets its dependencies, and the instruction says to start
+    it. An agent prompt that says "do NOT call real external services from
+    tests" forbids both, so the agent reading it has two defensible readings
+    and no way to choose — mock the local Postgres, or treat "start them
+    before running the full suite" as forbidden.
+
+    The check is deliberately narrow, because a check that compared two prose
+    files semantically would be a check nobody could keep green: where a
+    prompt tells the agent to mock a service, it has to say which side of the
+    line it means.
+    """
+    failures: list[str] = []
+
+    # A prompt that talks about mocking, or about a service/API that is real,
+    # is a prompt that draws a line. It has to say which side of the line it
+    # means.
+    ambiguous = ("external service", "real service", "live service")
+    triggers = ambiguous + ("mock", "real api", "live api")
+
+    def scan_prompts(pattern: str) -> None:
+        for path in sorted(glob.glob(str(ROOT / pattern))):
+            rel = os.path.relpath(path, ROOT)
+            for lineno, item in markdown_list_items(Path(path).read_text()):
+                lowered = item.lower()
+                if not any(trigger in lowered for trigger in triggers):
+                    continue
+                if any(term in lowered for term in ambiguous):
+                    # "External service" swallows the local one, so naming
+                    # only the production side still forbids both.
+                    ok = "production" in lowered and "local service" in lowered
+                else:
+                    ok = "production" in lowered or "local service" in lowered
+                if ok:
+                    continue
+                failures.append(
+                    f"{rel}:{lineno}: tells the agent to mock a service without saying which — "
+                    f"`testing.md` forbids a third-party production API and requires a LOCAL "
+                    f"service the project starts itself to be started for an integration suite; "
+                    f"a rule that forbids both leaves the agent with two readings"
+                )
+
+    scan_prompts(".opencode/agents/*.md")
+    scan_prompts("templates/.opencode/agents/*.md.template")
+
+    # The instruction the prompts point at has to carry the line as well, in
+    # the same two terms.
+    for rel in (
+        ".opencode/instructions/testing.md",
+        "templates/.opencode/instructions/testing.md.template",
+    ):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        lowered = path.read_text().lower()
+        for term in ("production api", "local service"):
+            if term not in lowered:
+                failures.append(
+                    f"{rel}: does not name `{term}` — the agent prompts point at this file for "
+                    f"the rule, and a rule that names only one side of the line cannot be "
+                    f"agreed with"
+                )
+    return failures
+
+
 def check_instruction_config_pointers_resolve() -> list[str]:
     """A constant the instructions tell an agent to look up must actually be defined.
 
@@ -3047,6 +3143,7 @@ CHECKS = [
     ("instruction templates keep their content", check_instruction_templates_keep_content),
     ("instruction templates share their placeholders", check_instruction_templates_share_placeholders),
     ("instruction config pointers resolve", check_instruction_config_pointers_resolve),
+    ("agent prompts agree with the testing instruction on services", check_agent_prompts_agree_with_the_testing_instruction),
     ("every agent has exactly one prompt source", check_agents_have_prompt_files),
     ("secret-file guard denies real secrets", check_secret_guard),
     ("shipped CI paths match its working directories", check_ci_template_paths_match_working_directory),

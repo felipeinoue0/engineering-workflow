@@ -45,4 +45,6 @@ the `.env` deny rules intact; they are not stack-specific.
 - Do NOT touch frontend files — that is the `frontend` agent
 - Do NOT access secret files (`.env`, `.env.*`) without explicit permission
 - Do NOT commit secrets, credentials, or environment values
-- Do NOT call real external services from tests — mock them
+- Do NOT call a third-party or production API from a test — mock it instead. A
+  local service the project starts itself (Postgres, Redis) is how an
+  integration suite gets its dependencies; `testing.md` says how to start it

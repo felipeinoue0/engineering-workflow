@@ -24,7 +24,8 @@ assuming one.
 
 - Reuse an existing component before adding a new one — check the shared
   component directory first
-- Mock API calls in tests; never hit a real API
+- Mock API calls in unit tests; never hit a production API. A local service the
+  project runs itself (its own backend) is how an integration test reaches it
 - Conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`
 - Do NOT create issues, branches, or PRs — the primary agent owns the GitHub
   lifecycle
