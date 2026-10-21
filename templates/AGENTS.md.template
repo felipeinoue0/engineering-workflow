@@ -115,10 +115,13 @@ make check
 ```
 
 `Makefile.template` ships a `check` target that delegates to each component's
-Makefile (via `check-local` fallback). Prefer it over listing commands separately:
-agents follow whatever `check` runs, so a check missing from it is a check nobody
-performs. Add every new check to the relevant component's `Makefile` or the
-top-level orchestration.
+Makefile and fails when *any* component's checks fail — the exit status of a
+`for` loop is its last iteration's, so the status is collected and returned
+rather than passed along. `make check-local COMPONENT_DIR=<backend-directory>` runs one
+component's checks on their own. Prefer `check` over listing commands
+separately: agents follow whatever `check` runs, so a check missing from it is
+a check nobody performs. Add every new check to the relevant component's
+`Makefile` or the top-level orchestration.
 
 ### Releases (when the project ships a binary)
 

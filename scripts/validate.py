@@ -2858,6 +2858,142 @@ def check_branch_gate_guidance_ships_in_both_tiers() -> list[str]:
     return failures
 
 
+# --------------------------------------------------------------------------
+# A shipped gate must fail when the check behind it fails.
+# --------------------------------------------------------------------------
+
+# The phrases a gate uses to admit that its checks did not run. A gate that
+# skipped its work has to say so AND fail: "skipped is not passed".
+SKIPPED_GATE_MARKERS = ("did not run", "nothing was checked")
+
+
+def makefile_recipe(text: str, target: str) -> str | None:
+    """Return a Makefile target's recipe, or None when the target has none.
+
+    A recipe is the tab-indented block under a target's rule. The block ends
+    at the first line that is not tab-indented, so the next target's recipe
+    is never swept into this one, and a `$(shell ...)` in a variable
+    assignment is never mistaken for part of a recipe.
+    """
+    recipe: list[str] = []
+    capturing = False
+    for line in text.splitlines():
+        if capturing:
+            if line.startswith("\t"):
+                recipe.append(line)
+            else:
+                break
+        elif re.match(rf"^{re.escape(target)}\s*:", line):
+            capturing = True
+    return "\n".join(recipe) if recipe else None
+
+
+def check_shipped_gates_cannot_swallow_failures() -> list[str]:
+    """A shipped gate must fail when the check behind it fails.
+
+    Four ways a shipped gate reports a pass it never earned, all of them
+    silent because the command still exits 0:
+
+    - `|| true` — the check's failure is discarded;
+    - `2>/dev/null` — the reason for the failure is thrown away, so even a
+      gate that fails shows the reader nothing;
+    - a skip branch that prints "skipping" and exits 0 — nothing ran, and
+      the run reads as green;
+    - an aggregator that returns the status of its last component — a backend
+      that fails followed by a frontend that passes reports a green
+      `make check`.
+
+    The first three shipped in the per-stack CI templates and the component
+    fragments, the fourth in the root Makefile template. A gate that cannot
+    fail is worse than no gate: it is reported as passing.
+    """
+    failures: list[str] = []
+
+    def scan(rel: str, label: str, text: str) -> None:
+        if re.search(r"\|\|\s*true\b", text):
+            failures.append(
+                f"{rel}: {label} contains `|| true` — the check's failure is discarded, so a "
+                f"red suite is reported as a pass"
+            )
+        if "2>/dev/null" in text:
+            failures.append(
+                f"{rel}: {label} sends stderr to /dev/null — the reason for a failure is "
+                f"hidden, so a reader cannot tell what broke"
+            )
+
+    # 1. Every shipped workflow step.
+    for path in sorted(glob.glob(str(ROOT / "templates/.github/workflows/*.yml*"))):
+        rel = os.path.relpath(path, ROOT)
+        active = extract_active_yaml_block(Path(path).read_text(), "jobs:")
+        if not active.strip():
+            failures.append(f"{rel}: no active `jobs:` block — the workflow cannot run")
+            continue
+        scan(rel, "an active step", active)
+
+    # 2. Every component fragment: a `check` recipe that cannot fail.
+    #    A message that admits the checks did not run must be followed by a
+    #    non-zero exit *in the same shell branch*. Searching the whole recipe
+    #    is too loose: an `exit 1` belonging to a different branch would
+    #    satisfy it, and the branch that skipped the work would still exit 0.
+    pattern = "(?:" + "|".join(re.escape(marker) for marker in SKIPPED_GATE_MARKERS) + ")"
+    branch_end = re.compile(r"\b(?:elif|else|fi)\b")
+    for path in sorted(glob.glob(str(ROOT / "templates/components/makefile.component-*"))):
+        rel = os.path.relpath(path, ROOT)
+        recipe = makefile_recipe(Path(path).read_text(), "check")
+        if recipe is None:
+            failures.append(f"{rel}: no `check` recipe — a component without a gate is not a gate")
+            continue
+        scan(rel, "its `check` recipe", recipe)
+        for match in re.finditer(pattern, recipe):
+            window = recipe[match.start():]
+            boundary = branch_end.search(window)
+            if boundary:
+                window = window[: boundary.start()]
+            if not re.search(r"\bexit\s+[1-9][0-9]*\b", window):
+                failures.append(
+                    f"{rel}: `check` says its checks did not run but does not exit non-zero in "
+                    f"that branch — a skipped gate reads as a pass"
+                )
+
+    # 3. The root aggregator: it must collect a component's failure and
+    #    return it, not return the status of its last iteration.
+    rel = "templates/Makefile.template"
+    recipe = makefile_recipe((ROOT / rel).read_text(), "check")
+    if recipe is None:
+        failures.append(f"{rel}: no `check` recipe — the root Makefile has no gate")
+    else:
+        scan(rel, "its `check` recipe", recipe)
+        calls = re.findall(r"\$\(MAKE\)[^;]*", recipe)
+        if not calls:
+            failures.append(f"{rel}: `check` runs no component's checks — the root gate is empty")
+        for call in calls:
+            collected = re.search(r"\|\|\s*([A-Za-z_][A-Za-z0-9_]*)=1\b", call)
+            if not collected:
+                failures.append(
+                    f"{rel}: `check` runs `{call.strip()}` without collecting its status — the "
+                    f"exit status of a `for` loop is its LAST iteration's, so a backend that "
+                    f"fails followed by a frontend that passes reports a green run"
+                )
+                continue
+            variable = collected.group(1)
+            if not re.search(rf"exit\s+\$\${re.escape(variable)}\b", recipe):
+                failures.append(
+                    f"{rel}: `check` collects failures into `${variable}` but does not return it "
+                    f"— the gate reports success after a component failed"
+                )
+
+    # 4. The reference Makefile in this repo models the shipped one, so its
+    #    `check` recipe is held to the same rule.
+    rel = "Makefile"
+    recipe = makefile_recipe((ROOT / rel).read_text(), "check")
+    if recipe is None:
+        failures.append(f"{rel}: no `check` recipe")
+    else:
+        scan(rel, "its `check` recipe", recipe)
+
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -2911,6 +3047,7 @@ CHECKS = [
     ("license templates ship their attribution", check_license_templates_ship_their_attribution),
     ("README points at a shipped license", check_readme_points_at_a_shipped_license),
     ("branch gate guidance ships in both tiers", check_branch_gate_guidance_ships_in_both_tiers),
+    ("shipped gates cannot swallow a failure", check_shipped_gates_cannot_swallow_failures),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 

@@ -1,10 +1,15 @@
 # Flutter component Makefile fragment (consumed by root Makefile)
+#
+# A gate that cannot fail is worse than no gate: it is reported as passing
+# while the tests are red. Every check below propagates its exit code, and
+# nothing is sent to /dev/null -- the reason for a failure stays visible.
 .PHONY: check
 check:
-	@if command -v flutter >/dev/null 2>&1; then \
-		flutter pub get 2>/dev/null || true; \
-		flutter analyze 2>/dev/null || true; \
-		flutter test 2>/dev/null || true; \
-	else \
-		@echo "flutter not found; skipping flutter checks"; \
-	fi
+	@if ! command -v flutter >/dev/null 2>&1; then \
+		echo "ERROR: flutter is not installed -- this component's checks did not run." >&2; \
+		exit 1; \
+	fi; \
+	set -e; \
+	flutter pub get; \
+	flutter analyze; \
+	flutter test

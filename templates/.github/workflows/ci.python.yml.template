@@ -40,8 +40,22 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked || uv sync
 
+      # The linter is detected first, then run. A missing linter is skipped
+      # with a message; a linter that reports problems fails the job. The two
+      # cases must not share one `||` chain -- that is how a lint failure ends
+      # up reported as a pass, which is worse than no lint step at all.
       - name: Lint
-        run: uv run ruff check . 2>/dev/null || uv run flake8 . 2>/dev/null || true
+        run: |
+          if uv run ruff --version >/dev/null 2>&1; then
+            uv run ruff check .
+          elif uv run flake8 --version >/dev/null 2>&1; then
+            uv run flake8 .
+          else
+            echo "no linter configured -- add ruff or flake8 to the dev dependencies"
+          fi
 
+      # pytest exits 5 when it collected no tests. That is the only exit code
+      # tolerated here: every other failure -- a failing test, a missing
+      # pytest -- fails the job, and the output stays visible.
       - name: Test
-        run: uv run pytest 2>/dev/null || pytest 2>/dev/null || true
+        run: uv run pytest -q || test $? -eq 5

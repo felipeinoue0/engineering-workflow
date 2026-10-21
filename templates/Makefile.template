@@ -63,15 +63,28 @@ help:
 	@printf '\n  \033[36m%-30s\033[0m %s\n' "docker compose up" "run the project with no host prerequisites (any OS)"
 	@printf '  \033[36m%-30s\033[0m %s\n' "scripts/dev-up.py" "native Windows: python scripts/dev-up.py dev-up"
 
+# Every component's checks run, and every failure is collected. The exit
+# status of a `for` loop is the status of its LAST iteration, so a backend
+# that fails followed by a frontend that passes would report a green
+# `make check`. The status is accumulated and returned at the end, and no
+# component's output is suppressed: the reason for a failure stays visible.
 check: ## Run checks for all components
-	@for d in $(COMPONENTS); do \
+	@status=0; \
+	for d in $(COMPONENTS); do \
 	  echo "=== $$d ==="; \
 	  if [ "$$d" = "." ] || [ "$$d" = "$$PWD" ]; then \
-	    $(MAKE) check-self; \
+	    $(MAKE) check-self || status=1; \
+	  elif [ -f "$$d/Makefile" ]; then \
+	    $(MAKE) -C "$$d" check || status=1; \
 	  else \
-	    $(MAKE) -C $$d check 2>/dev/null || $(MAKE) check-local COMPONENT_DIR=$$d; \
+	    echo "ERROR: no Makefile in $$d -- copy templates/components/makefile.component-<ecosystem> there, or drop it from COMPONENTS." >&2; \
+	    status=1; \
 	  fi; \
-	done
+	done; \
+	if [ "$$status" -ne 0 ]; then \
+	  echo "ERROR: at least one component failed its checks." >&2; \
+	fi; \
+	exit $$status
 
 # The checks that live in THIS Makefile. `check` runs them when a component is
 # the root itself — a single-component CLI, where the root Makefile holds the
@@ -85,8 +98,11 @@ check-self:
 	 echo "       Or point COMPONENTS at a component directory." >&2; \
 	 exit 1
 
+# Run one component's checks directly:
+#   make check-local COMPONENT_DIR=<backend-directory>
 check-local:
-	@if [ -f $(COMPONENT_DIR)/Makefile ]; then $(MAKE) -C $(COMPONENT_DIR) check; else echo "ERROR: No Makefile in $(COMPONENT_DIR). Create one or remove it from COMPONENTS."; exit 1; fi
+	@test -f "$(COMPONENT_DIR)/Makefile" || { echo "ERROR: no Makefile in $(COMPONENT_DIR) -- copy templates/components/makefile.component-<ecosystem> there, or drop it from COMPONENTS." >&2; exit 1; }
+	@$(MAKE) -C "$(COMPONENT_DIR)" check
 
 release-guard:
 	@case "$(RELEASE_COMPONENT)" in \

@@ -39,8 +39,14 @@ jobs:
       - name: Lint
         run: npm run lint --if-present
 
+      # `--if-present` skips the step when the project has no `test` script,
+      # exactly like lint and build. A test script that runs and fails fails
+      # the job: the first form asks the runner to be CI-strict and to tolerate
+      # zero test files, the second covers a runner that rejects `--ci`, and
+      # neither branch may end in `|| true` -- a failing suite that reports
+      # success is a gate that cannot fail, which is worse than no gate.
       - name: Test
-        run: npm test -- --ci --passWithNoTests 2>/dev/null || npm test --passWithNoTests 2>/dev/null || true
+        run: npm test --if-present -- --ci --passWithNoTests || npm test --if-present --passWithNoTests
 
       - name: Build
         run: npm run build --if-present
