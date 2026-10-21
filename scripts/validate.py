@@ -1963,6 +1963,90 @@ def check_launcher_starts_a_configurable_service_list() -> list[str]:
     return []
 
 
+def _dockerignore_excludes(patterns: list[str], path: str) -> bool:
+    """Apply dockerignore patterns to a path. The last matching pattern wins.
+
+    A pattern naming a directory excludes everything under it, a leading `!`
+    re-includes, and a bare name matches at any depth — the rules Docker
+    applies. The shipped patterns are simple, so this is a small matcher
+    rather than a full implementation.
+    """
+    excluded = False
+    for raw in patterns:
+        pattern = raw.strip()
+        if not pattern or pattern.startswith("#"):
+            continue
+        negated = pattern.startswith("!")
+        if negated:
+            pattern = pattern[1:]
+        pattern = pattern.rstrip("/")
+        if not pattern:
+            continue
+        matched = (
+            fnmatch.fnmatch(path, pattern)
+            or fnmatch.fnmatch(path, pattern + "/*")
+            or path.startswith(pattern + "/")
+            or fnmatch.fnmatch(os.path.basename(path), pattern)
+        )
+        if matched:
+            excluded = not negated
+    return excluded
+
+
+def check_dockerignore_keeps_credentials_out() -> list[str]:
+    """The build context must not carry the project's local credentials.
+
+    The workspace is bind-mounted at runtime, so the sandbox never needs the
+    local configuration — but the whole workspace is handed to the Docker
+    daemon as the build context, and a project that adds one line
+    (`COPY . .`) puts a `.env` into an image layer, where deleting the file
+    afterwards does not remove it: a layer is immutable. The shipped
+    `.gitignore` already excludes the same files; the build context excluded
+    neither.
+
+    The check applies the shipped patterns instead of grepping for a literal,
+    so a pattern that excludes nothing (a typo, a leading slash) cannot pass.
+    """
+    path = ROOT / "templates/.dockerignore.template"
+    if not path.exists():
+        return ["templates/.dockerignore.template: missing"]
+
+    patterns = path.read_text().splitlines()
+    failures: list[str] = []
+
+    for candidate in (".env", ".env.local", ".envrc"):
+        if not _dockerignore_excludes(patterns, candidate):
+            failures.append(
+                f"templates/.dockerignore.template: `{candidate}` is not excluded from the build "
+                "context — a local credential handed to the Docker daemon is a credential in "
+                "the builder's cache, and one `COPY . .` puts it in an image layer for good"
+            )
+
+    # The two shipped ignore lists must agree about what is local. The
+    # template cannot know a project's own secret layout, but it can promise
+    # that the conventional names are handled the same way in both.
+    gitignore = ROOT / "templates/.gitignore.template"
+    if gitignore.exists():
+        git_patterns = gitignore.read_text().splitlines()
+        for candidate in (".env", ".envrc"):
+            if _dockerignore_excludes(git_patterns, candidate) and not _dockerignore_excludes(
+                patterns, candidate
+            ):
+                failures.append(
+                    f"templates/.dockerignore.template: `{candidate}` is excluded from version "
+                    "control but not from the build context — the two shipped ignore lists "
+                    "disagree about what is local"
+                )
+
+    for source in ("main.go", "src/app.ts", "Makefile", "scripts/dev-entrypoint.sh"):
+        if _dockerignore_excludes(patterns, source):
+            failures.append(
+                f"templates/.dockerignore.template: `{source}` is excluded from the build "
+                "context — the ignore list must not swallow the source"
+            )
+    return failures
+
+
 def check_screenshot_harness_ships() -> list[str]:
     """Every project must be able to regenerate its README screenshots.
 
@@ -3360,6 +3444,7 @@ CHECKS = [
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
     ("make help lists the target names in a project that includes a file", check_make_help_lists_target_names),
     ("the dev-up launcher starts the services the project names", check_launcher_starts_a_configurable_service_list),
+    ("the build context carries no local credentials", check_dockerignore_keeps_credentials_out),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
     ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),
