@@ -2514,6 +2514,197 @@ AGENT_MOUNT_MARKERS = ("docker.sock", ".opencode", ".config/gh", ".gitconfig")
 CRLF_GUARD_TAG = "# crlf-guard"
 ENTRYPOINT_PROTECTED_LINE = "set -euo pipefail"
 
+# The runtime user's home inside the sandbox. Everything under it that the
+# container has to write to has to be owned by that user.
+RUNTIME_HOME = "/home/devuser"
+
+# A bind mount of a host path into a *system* path is the host's business: the
+# runtime user only executes what lands there (the agent binary), and the
+# content belongs to the host. The directory that holds it is the base image's,
+# and that is correct.
+SYSTEM_MOUNT_PREFIXES = ("/usr/local/", "/usr/bin/", "/opt/")
+
+
+def _dev_service_block(text: str) -> list[str]:
+    """The lines of the `dev:` service in a compose file.
+
+    Scoped, because a compose file holds more than one service and each has
+    its own image: the `db` service mounts into the Postgres image's paths, and
+    the dev image has no business containing them.
+    """
+    lines = text.splitlines()
+    out: list[str] = []
+    collecting = False
+    base_indent = 0
+    for line in lines:
+        stripped = line.strip()
+        if not collecting:
+            if stripped == "dev:":
+                collecting = True
+                base_indent = len(line) - len(line.lstrip())
+            continue
+        if stripped:
+            indent = len(line) - len(line.lstrip())
+            is_comment = stripped.startswith("#")
+            # A service header ends the dev service — commented ones too. The
+            # optional `db:`/`redis:` blocks below the dev service belong to
+            # their own images, and their mount points are not the dev image's
+            # business.
+            is_service_header = bool(
+                re.fullmatch(r"#\s*[A-Za-z0-9_-]+:\s*", stripped)
+            )
+            if is_service_header and indent <= base_indent:
+                break
+            if not is_comment and indent <= base_indent:
+                break
+        out.append(line)
+    return out
+
+
+def _mount_entries(text: str) -> list[tuple[str, str]]:
+    """Every `(source, destination)` mount in a compose file's dev service.
+
+    The commented optional blocks count: nobody executes a commented line, so a
+    mount that only exists there is a mount nobody has ever seen work.
+    """
+    entries: list[tuple[str, str]] = []
+    for line in _dev_service_block(text):
+        candidate = line.strip()
+        if candidate.startswith("#"):
+            candidate = candidate.lstrip("#").strip()
+        if not candidate.startswith("-"):
+            continue
+        item = candidate[1:].strip().strip('"').strip("'")
+        if not item or " " in item:
+            continue
+        # The destination is the path after the last colon that starts with "/".
+        match = re.search(r":(/[^:\s]+)(?::[a-zA-Z]+)*\s*$", item)
+        if not match:
+            continue
+        destination = match.group(1)
+        source = item[: match.start()].strip()
+        if not source:
+            continue
+        entries.append((source, destination))
+    return entries
+
+
+def _dockerfile_created_dirs(text: str) -> set[str]:
+    """Every path the Dockerfile creates with `mkdir -p`."""
+    # Join the line continuations first: the block is written across lines.
+    joined = re.sub(r"\\\n\s*", " ", text)
+    created: set[str] = set()
+    for match in re.finditer(r"mkdir\s+(?:-\w+\s+)*(-p\s+)?([^\n;&|]+)", joined):
+        args = match.group(2).split()
+        for arg in args:
+            if arg.startswith("/"):
+                created.add(arg.rstrip("/"))
+    return created
+
+
+def _dockerfile_owned_dirs(text: str) -> set[str]:
+    """Every path the Dockerfile chowns to the runtime user."""
+    joined = re.sub(r"\\\n\s*", " ", text)
+    owned: set[str] = set()
+    for match in re.finditer(r"chown\s+(?:-[A-Za-z]+\s+)*([0-9${}\w:-]+)\s+([^\n;&|]+)", joined):
+        uid = match.group(1)
+        if "HOST_UID" not in uid:
+            continue
+        for arg in match.group(2).split():
+            if arg.startswith("/"):
+                owned.add(arg.rstrip("/"))
+    return owned
+
+
+def _is_owned_by_runtime_user(path: str, owned: set[str]) -> bool:
+    """True when `path`, or a directory holding it, is chowned to the runtime user."""
+    candidates = {path}
+    parts = path.strip("/").split("/")
+    for index in range(1, len(parts) + 1):
+        candidates.add("/" + "/".join(parts[:index]))
+    return bool(candidates & owned)
+
+
+def check_mount_points_belong_to_the_runtime_user() -> list[str]:
+    """Every mount destination must exist in the image, owned by the runtime user.
+
+    Docker creates the destination of a bind mount or a volume when the image
+    does not already contain it, and it creates that path as **root**. The
+    container then runs as `${HOST_UID}`, so it cannot write what Docker just
+    made for it.
+
+    The failures are silent in the way that matters most. The container reports
+    `Up`, the entrypoint prints its "sleeping indefinitely" banner, and the
+    error only appears when the agent or the build touches the directory:
+
+      - the agent dies on its first run with
+        `Error: EACCES: permission denied, mkdir '/home/devuser/.cache/opencode'`;
+      - the build fails with `mkdir /go/pkg/mod/cache: permission denied` —
+        the gate cannot run, so nothing is verified.
+
+    Both were live in the three sandboxes that adopted this library: they
+    shipped with the sandbox never run on a host with Docker.
+
+    The rule this pins: a **named volume** must have its path in the image (the
+    volume inherits the image's ownership, and a path the image lacks becomes a
+    root-owned volume), and a **bind mount inside the runtime user's home** must
+    have its parent directory in the image (a parent Docker has to create is a
+    root-owned parent, which makes the whole subtree unwritable).
+    """
+    failures: list[str] = []
+    dockerfile_rel = "templates/Dockerfile.template"
+    dockerfile = ROOT / dockerfile_rel
+    if not dockerfile.exists():
+        return [f"{dockerfile_rel}: missing"]
+
+    created = _dockerfile_created_dirs(dockerfile.read_text())
+    owned = _dockerfile_owned_dirs(dockerfile.read_text())
+
+    for rel in ("templates/docker-compose.yml.template", "templates/docker-compose.agent.yml.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        for source, destination in _mount_entries(path.read_text()):
+            if destination == "/workspace":
+                # The repository itself: the host owns those files, and the
+                # image must not pretend otherwise.
+                continue
+            is_named_volume = "/" not in source and "$" not in source
+            if not is_named_volume and destination.startswith(SYSTEM_MOUNT_PREFIXES):
+                # A host file mounted into a system path: the runtime user only
+                # executes it, and the base image owns the directory.
+                continue
+
+            if is_named_volume:
+                required = destination
+                why = (
+                    "the volume inherits the image's ownership, and a path the "
+                    "image lacks becomes a root-owned volume"
+                )
+            else:
+                required = destination.rsplit("/", 1)[0] or "/"
+                why = (
+                    "the parent directory is created by Docker as root when the "
+                    "image does not contain it, which makes the whole subtree "
+                    "unwritable for the runtime user"
+                )
+
+            if required not in created:
+                failures.append(
+                    f"{dockerfile_rel}: does not create `{required}` — {why}. "
+                    f"(`{rel}` mounts `{destination}`)"
+                )
+                continue
+            if not _is_owned_by_runtime_user(required, owned):
+                failures.append(
+                    f"{dockerfile_rel}: does not chown `{required}` to "
+                    "$HOST_UID:$HOST_GID — the runtime user is not the "
+                    f"owner, so it cannot write there. (`{rel}` mounts "
+                    f"`{destination}`)"
+                )
+    return failures
+
 
 def check_base_compose_runs_on_any_os() -> list[str]:
     """`docker compose up` must work on this file alone, on every OS.
@@ -3451,6 +3642,7 @@ CHECKS = [
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("base compose runs on any OS", check_base_compose_runs_on_any_os),
     ("agent overlay carries every host-only mount", check_agent_overlay_carries_host_mounts),
+    ("mount points belong to the runtime user", check_mount_points_belong_to_the_runtime_user),
     ("cross-platform launcher ships for native Windows", check_cross_platform_launcher_ships),
     ("line endings are pinned and self-detected", check_line_endings_are_pinned),
     ("agent gate never blocks sandbox startup", check_agent_gate_does_not_block_startup),
