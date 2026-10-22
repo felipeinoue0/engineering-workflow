@@ -53,6 +53,16 @@ services:
       # The workspace bind mount is the only mount in this file: it exists on
       # every platform and needs no host setup.
       - .:/workspace:cached
+      # Optional: the language toolchain's caches. Uncomment the ones your
+      # stack needs — they keep the dependency set and the build cache out of
+      # the bind mount, so a rebuild does not re-download everything.
+      #
+      # The mount points must exist in the image, owned by the runtime user:
+      # Docker creates a destination it does not find as root, and the
+      # container runs as ${HOST_UID}. The Dockerfile creates them (see the
+      # "mount points" block) — `make check` fails if one is missing.
+      # - gomodcache:/go/pkg/mod
+      # - gocache:/home/devuser/.cache/go-build
     tty: true
     stdin_open: true
 
@@ -85,3 +95,6 @@ services:
 
 # volumes:
 #   pgdata:
+#   # Declared alongside the optional cache volumes above.
+#   gomodcache:
+#   gocache:

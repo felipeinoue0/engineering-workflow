@@ -58,8 +58,13 @@ else
 COMPOSE_UP := docker compose
 endif
 
+# Only the FIRST makefile in the list is grepped. `$(MAKEFILE_LIST)` holds
+# every makefile make has read, and grep prefixes each matching line with the
+# file it came from — so a project whose Makefile includes another file
+# (`-include .env .env.local` is the usual way to load local config) would
+# print "Makefile" in place of every target name.
 help:
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
 	@printf '\n  \033[36m%-30s\033[0m %s\n' "docker compose up" "run the project with no host prerequisites (any OS)"
 	@printf '  \033[36m%-30s\033[0m %s\n' "scripts/dev-up.py" "native Windows: python scripts/dev-up.py dev-up"
 

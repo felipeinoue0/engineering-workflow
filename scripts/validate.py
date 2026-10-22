@@ -19,9 +19,12 @@ import fnmatch
 import json
 import re
 import subprocess
+import shlex
+import shutil
 import sys
 import os
 import glob
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1775,6 +1778,275 @@ def check_makefile_has_opencode_upgrade() -> list[str]:
     return failures
 
 
+def _strip_ansi(text: str) -> str:
+    """Remove ANSI SGR escape sequences (the help recipe colours its output)."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
+def check_make_help_lists_target_names() -> list[str]:
+    """`make help` must still name the targets in a project that includes a file.
+
+    The shipped help recipe greps `$(MAKEFILE_LIST)`. That variable holds every
+    makefile make has read, and grep prefixes each matching line with the file
+    it came from — so a project whose Makefile includes another file
+    (`-include .env .env.local` is the ordinary way to load local config) prints
+    the file name where the target name should be, for every target. eznit's
+    help output listed no target names at all; the projects that do not include
+    another file never saw it, which is why it shipped.
+
+    The check runs the shipped recipe instead of reading it: a source-level
+    assertion would be satisfied by a comment that mentions the right
+    function, and the whole point is what the user sees.
+    """
+    if shutil.which("make") is None:
+        return None  # nothing to run the recipe with; the caller reports a skip
+
+    failures: list[str] = []
+    for rel in ("Makefile", "templates/Makefile.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+
+        # Placeholders are not valid make syntax in every position, and this
+        # check is about the help recipe, not about the template's variables.
+        body = re.sub(r"<[a-zA-Z0-9_-]+>", "placeholder", path.read_text())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # An included file is what breaks the bare $(MAKEFILE_LIST).
+            (work / "extra.mk").write_text("dummy:\n\t@true\n")
+            (work / "Makefile").write_text(body + "\n-include extra.mk\n")
+            try:
+                proc = subprocess.run(
+                    ["make", "-s", "help"],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                failures.append(f"{rel}: could not run `make help`: {exc}")
+                continue
+
+        if proc.returncode != 0:
+            failures.append(
+                f"{rel}: `make help` failed in a makefile that includes another file "
+                f"(exit {proc.returncode}): {proc.stderr.strip()[:200]}"
+            )
+            continue
+
+        listed = [
+            line.split()[0]
+            for line in _strip_ansi(proc.stdout).splitlines()
+            if line.split()
+        ]
+        if "opencode-upgrade" not in listed:
+            failures.append(
+                f"{rel}: `make help` does not list the target names — the first column holds "
+                f"{sorted(set(listed))[:4]!r} (expected `opencode-upgrade` among them). "
+                f"An included file makes $(MAKEFILE_LIST) hold more than one makefile, "
+                f"and grep then prefixes each match with the file it came from"
+            )
+    return failures
+
+
+def check_launcher_starts_a_configurable_service_list() -> list[str]:
+    """The dev-up launcher must start the services the project names, in one place.
+
+    The shipped launcher passed a single hardcoded service name to every
+    `compose up` call — and those calls live in four different functions (the
+    foreground start, the background start, and the two reconcile paths). A
+    project whose compose file also carries its application stack (the
+    database, the migration job) has to edit all four; miss one and the
+    background path brings up half the stack, and the failure surfaces as a
+    connection error rather than as a missing service.
+
+    The check drives the launcher with a fake `docker` and reads the services
+    it asks for, so it asserts what the launcher does rather than how it is
+    written.
+    """
+    if os.name == "nt" or not hasattr(os, "getuid"):
+        return None  # the launcher is POSIX-only in this respect
+    if os.getuid() == 0:
+        return None  # the launcher refuses to run as root, so it cannot be driven as root
+
+    launcher = ROOT / "templates/scripts/dev-up.py.template"
+    if not launcher.exists():
+        return ["templates/scripts/dev-up.py.template: missing"]
+
+    source = launcher.read_text()
+
+    # (a) Every `up` call reads the list. Reading the source here is the point:
+    #     the four call sites are the property, and a call site that still names
+    #     a single service is exactly the defect.
+    up_calls = re.findall(r"run_compose\([^)]*\"up\"[^)]*\)", source, re.S)
+    if not up_calls:
+        return ["templates/scripts/dev-up.py.template: no `compose up` call found — the check cannot see what it starts"]
+    for call in up_calls:
+        if "DEV_SERVICES" not in call:
+            return [
+                "templates/scripts/dev-up.py.template: a `compose up` call does not use the "
+                f"service list — {call.strip()[:120]!r}. A project with more than one service "
+                "would have to edit every call site, and a missed one starts half the stack"
+            ]
+        if re.search(r"\bDEV_SERVICE\b(?!S)", call):
+            return [
+                "templates/scripts/dev-up.py.template: a `compose up` call names the single "
+                f"service instead of the list — {call.strip()[:120]!r}"
+            ]
+
+    # (b) The list is real: name a second service and the launcher asks for it.
+    patched, count = re.subn(
+        r"^DEV_SERVICES\s*=\s*\[.*\]\s*$",
+        'DEV_SERVICES = ["dev", "db"]',
+        source,
+        flags=re.M,
+    )
+    if count != 1:
+        return [
+            "templates/scripts/dev-up.py.template: expected exactly one `DEV_SERVICES = [...]` "
+            "line — a project names the services it starts in one place"
+        ]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(patched)
+
+        bindir = work / "bin"
+        bindir.mkdir()
+        record = work / "docker-argv.txt"
+        fake_docker = bindir / "docker"
+        fake_docker.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{record}"\n'
+            "exit 0\n"
+        )
+        fake_docker.chmod(0o755)
+
+        env = {"PATH": str(bindir), "HOME": str(work)}
+        try:
+            proc = subprocess.run(
+                [sys.executable, "scripts/dev-up.py", "dev-up"],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return [f"templates/scripts/dev-up.py.template: could not run the launcher: {exc}"]
+
+        if proc.returncode != 0:
+            return [
+                "templates/scripts/dev-up.py.template: the launcher failed against a fake "
+                f"docker (exit {proc.returncode}): {proc.stderr.strip()[:200]}"
+            ]
+        if not record.exists():
+            return ["templates/scripts/dev-up.py.template: the launcher never invoked docker"]
+
+        started: set[str] = set()
+        for line in record.read_text().splitlines():
+            argv = shlex.split(line)
+            if "up" not in argv:
+                continue
+            rest = argv[argv.index("up") + 1:]
+            started.update(a for a in rest if not a.startswith("-"))
+
+    if "db" not in started:
+        return [
+            "templates/scripts/dev-up.py.template: the launcher did not start the services it "
+            f"names — it asked compose for {sorted(started)!r}, expected `db` among them. "
+            "A project that adds a service to the list must have it started"
+        ]
+    return []
+
+
+def _dockerignore_excludes(patterns: list[str], path: str) -> bool:
+    """Apply dockerignore patterns to a path. The last matching pattern wins.
+
+    A pattern naming a directory excludes everything under it, a leading `!`
+    re-includes, and a bare name matches at any depth — the rules Docker
+    applies. The shipped patterns are simple, so this is a small matcher
+    rather than a full implementation.
+    """
+    excluded = False
+    for raw in patterns:
+        pattern = raw.strip()
+        if not pattern or pattern.startswith("#"):
+            continue
+        negated = pattern.startswith("!")
+        if negated:
+            pattern = pattern[1:]
+        pattern = pattern.rstrip("/")
+        if not pattern:
+            continue
+        matched = (
+            fnmatch.fnmatch(path, pattern)
+            or fnmatch.fnmatch(path, pattern + "/*")
+            or path.startswith(pattern + "/")
+            or fnmatch.fnmatch(os.path.basename(path), pattern)
+        )
+        if matched:
+            excluded = not negated
+    return excluded
+
+
+def check_dockerignore_keeps_credentials_out() -> list[str]:
+    """The build context must not carry the project's local credentials.
+
+    The workspace is bind-mounted at runtime, so the sandbox never needs the
+    local configuration — but the whole workspace is handed to the Docker
+    daemon as the build context, and a project that adds one line
+    (`COPY . .`) puts a `.env` into an image layer, where deleting the file
+    afterwards does not remove it: a layer is immutable. The shipped
+    `.gitignore` already excludes the same files; the build context excluded
+    neither.
+
+    The check applies the shipped patterns instead of grepping for a literal,
+    so a pattern that excludes nothing (a typo, a leading slash) cannot pass.
+    """
+    path = ROOT / "templates/.dockerignore.template"
+    if not path.exists():
+        return ["templates/.dockerignore.template: missing"]
+
+    patterns = path.read_text().splitlines()
+    failures: list[str] = []
+
+    for candidate in (".env", ".env.local", ".envrc"):
+        if not _dockerignore_excludes(patterns, candidate):
+            failures.append(
+                f"templates/.dockerignore.template: `{candidate}` is not excluded from the build "
+                "context — a local credential handed to the Docker daemon is a credential in "
+                "the builder's cache, and one `COPY . .` puts it in an image layer for good"
+            )
+
+    # The two shipped ignore lists must agree about what is local. The
+    # template cannot know a project's own secret layout, but it can promise
+    # that the conventional names are handled the same way in both.
+    gitignore = ROOT / "templates/.gitignore.template"
+    if gitignore.exists():
+        git_patterns = gitignore.read_text().splitlines()
+        for candidate in (".env", ".envrc"):
+            if _dockerignore_excludes(git_patterns, candidate) and not _dockerignore_excludes(
+                patterns, candidate
+            ):
+                failures.append(
+                    f"templates/.dockerignore.template: `{candidate}` is excluded from version "
+                    "control but not from the build context — the two shipped ignore lists "
+                    "disagree about what is local"
+                )
+
+    for source in ("main.go", "src/app.ts", "Makefile", "scripts/dev-entrypoint.sh"):
+        if _dockerignore_excludes(patterns, source):
+            failures.append(
+                f"templates/.dockerignore.template: `{source}` is excluded from the build "
+                "context — the ignore list must not swallow the source"
+            )
+    return failures
+
+
 def check_screenshot_harness_ships() -> list[str]:
     """Every project must be able to regenerate its README screenshots.
 
@@ -2241,6 +2513,197 @@ AGENT_MOUNT_MARKERS = ("docker.sock", ".opencode", ".config/gh", ".gitconfig")
 
 CRLF_GUARD_TAG = "# crlf-guard"
 ENTRYPOINT_PROTECTED_LINE = "set -euo pipefail"
+
+# The runtime user's home inside the sandbox. Everything under it that the
+# container has to write to has to be owned by that user.
+RUNTIME_HOME = "/home/devuser"
+
+# A bind mount of a host path into a *system* path is the host's business: the
+# runtime user only executes what lands there (the agent binary), and the
+# content belongs to the host. The directory that holds it is the base image's,
+# and that is correct.
+SYSTEM_MOUNT_PREFIXES = ("/usr/local/", "/usr/bin/", "/opt/")
+
+
+def _dev_service_block(text: str) -> list[str]:
+    """The lines of the `dev:` service in a compose file.
+
+    Scoped, because a compose file holds more than one service and each has
+    its own image: the `db` service mounts into the Postgres image's paths, and
+    the dev image has no business containing them.
+    """
+    lines = text.splitlines()
+    out: list[str] = []
+    collecting = False
+    base_indent = 0
+    for line in lines:
+        stripped = line.strip()
+        if not collecting:
+            if stripped == "dev:":
+                collecting = True
+                base_indent = len(line) - len(line.lstrip())
+            continue
+        if stripped:
+            indent = len(line) - len(line.lstrip())
+            is_comment = stripped.startswith("#")
+            # A service header ends the dev service — commented ones too. The
+            # optional `db:`/`redis:` blocks below the dev service belong to
+            # their own images, and their mount points are not the dev image's
+            # business.
+            is_service_header = bool(
+                re.fullmatch(r"#\s*[A-Za-z0-9_-]+:\s*", stripped)
+            )
+            if is_service_header and indent <= base_indent:
+                break
+            if not is_comment and indent <= base_indent:
+                break
+        out.append(line)
+    return out
+
+
+def _mount_entries(text: str) -> list[tuple[str, str]]:
+    """Every `(source, destination)` mount in a compose file's dev service.
+
+    The commented optional blocks count: nobody executes a commented line, so a
+    mount that only exists there is a mount nobody has ever seen work.
+    """
+    entries: list[tuple[str, str]] = []
+    for line in _dev_service_block(text):
+        candidate = line.strip()
+        if candidate.startswith("#"):
+            candidate = candidate.lstrip("#").strip()
+        if not candidate.startswith("-"):
+            continue
+        item = candidate[1:].strip().strip('"').strip("'")
+        if not item or " " in item:
+            continue
+        # The destination is the path after the last colon that starts with "/".
+        match = re.search(r":(/[^:\s]+)(?::[a-zA-Z]+)*\s*$", item)
+        if not match:
+            continue
+        destination = match.group(1)
+        source = item[: match.start()].strip()
+        if not source:
+            continue
+        entries.append((source, destination))
+    return entries
+
+
+def _dockerfile_created_dirs(text: str) -> set[str]:
+    """Every path the Dockerfile creates with `mkdir -p`."""
+    # Join the line continuations first: the block is written across lines.
+    joined = re.sub(r"\\\n\s*", " ", text)
+    created: set[str] = set()
+    for match in re.finditer(r"mkdir\s+(?:-\w+\s+)*(-p\s+)?([^\n;&|]+)", joined):
+        args = match.group(2).split()
+        for arg in args:
+            if arg.startswith("/"):
+                created.add(arg.rstrip("/"))
+    return created
+
+
+def _dockerfile_owned_dirs(text: str) -> set[str]:
+    """Every path the Dockerfile chowns to the runtime user."""
+    joined = re.sub(r"\\\n\s*", " ", text)
+    owned: set[str] = set()
+    for match in re.finditer(r"chown\s+(?:-[A-Za-z]+\s+)*([0-9${}\w:-]+)\s+([^\n;&|]+)", joined):
+        uid = match.group(1)
+        if "HOST_UID" not in uid:
+            continue
+        for arg in match.group(2).split():
+            if arg.startswith("/"):
+                owned.add(arg.rstrip("/"))
+    return owned
+
+
+def _is_owned_by_runtime_user(path: str, owned: set[str]) -> bool:
+    """True when `path`, or a directory holding it, is chowned to the runtime user."""
+    candidates = {path}
+    parts = path.strip("/").split("/")
+    for index in range(1, len(parts) + 1):
+        candidates.add("/" + "/".join(parts[:index]))
+    return bool(candidates & owned)
+
+
+def check_mount_points_belong_to_the_runtime_user() -> list[str]:
+    """Every mount destination must exist in the image, owned by the runtime user.
+
+    Docker creates the destination of a bind mount or a volume when the image
+    does not already contain it, and it creates that path as **root**. The
+    container then runs as `${HOST_UID}`, so it cannot write what Docker just
+    made for it.
+
+    The failures are silent in the way that matters most. The container reports
+    `Up`, the entrypoint prints its "sleeping indefinitely" banner, and the
+    error only appears when the agent or the build touches the directory:
+
+      - the agent dies on its first run with
+        `Error: EACCES: permission denied, mkdir '/home/devuser/.cache/opencode'`;
+      - the build fails with `mkdir /go/pkg/mod/cache: permission denied` —
+        the gate cannot run, so nothing is verified.
+
+    Both were live in the three sandboxes that adopted this library: they
+    shipped with the sandbox never run on a host with Docker.
+
+    The rule this pins: a **named volume** must have its path in the image (the
+    volume inherits the image's ownership, and a path the image lacks becomes a
+    root-owned volume), and a **bind mount inside the runtime user's home** must
+    have its parent directory in the image (a parent Docker has to create is a
+    root-owned parent, which makes the whole subtree unwritable).
+    """
+    failures: list[str] = []
+    dockerfile_rel = "templates/Dockerfile.template"
+    dockerfile = ROOT / dockerfile_rel
+    if not dockerfile.exists():
+        return [f"{dockerfile_rel}: missing"]
+
+    created = _dockerfile_created_dirs(dockerfile.read_text())
+    owned = _dockerfile_owned_dirs(dockerfile.read_text())
+
+    for rel in ("templates/docker-compose.yml.template", "templates/docker-compose.agent.yml.template"):
+        path = ROOT / rel
+        if not path.exists():
+            failures.append(f"{rel}: missing")
+            continue
+        for source, destination in _mount_entries(path.read_text()):
+            if destination == "/workspace":
+                # The repository itself: the host owns those files, and the
+                # image must not pretend otherwise.
+                continue
+            is_named_volume = "/" not in source and "$" not in source
+            if not is_named_volume and destination.startswith(SYSTEM_MOUNT_PREFIXES):
+                # A host file mounted into a system path: the runtime user only
+                # executes it, and the base image owns the directory.
+                continue
+
+            if is_named_volume:
+                required = destination
+                why = (
+                    "the volume inherits the image's ownership, and a path the "
+                    "image lacks becomes a root-owned volume"
+                )
+            else:
+                required = destination.rsplit("/", 1)[0] or "/"
+                why = (
+                    "the parent directory is created by Docker as root when the "
+                    "image does not contain it, which makes the whole subtree "
+                    "unwritable for the runtime user"
+                )
+
+            if required not in created:
+                failures.append(
+                    f"{dockerfile_rel}: does not create `{required}` — {why}. "
+                    f"(`{rel}` mounts `{destination}`)"
+                )
+                continue
+            if not _is_owned_by_runtime_user(required, owned):
+                failures.append(
+                    f"{dockerfile_rel}: does not chown `{required}` to "
+                    "$HOST_UID:$HOST_GID — the runtime user is not the "
+                    f"owner, so it cannot write there. (`{rel}` mounts "
+                    f"`{destination}`)"
+                )
+    return failures
 
 
 def check_base_compose_runs_on_any_os() -> list[str]:
@@ -3170,12 +3633,16 @@ CHECKS = [
     ("env files are gitignored in both tiers", check_env_files_are_gitignored),
     ("no build artifacts are tracked", check_no_tracked_build_artifacts),
     ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
+    ("make help lists the target names in a project that includes a file", check_make_help_lists_target_names),
+    ("the dev-up launcher starts the services the project names", check_launcher_starts_a_configurable_service_list),
+    ("the build context carries no local credentials", check_dockerignore_keeps_credentials_out),
     ("screenshot harness ships, wired, and fail-loud", check_screenshot_harness_ships),
     ("README template is reader-first with a valid TOC", check_readme_template_is_reader_first),
     ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("base compose runs on any OS", check_base_compose_runs_on_any_os),
     ("agent overlay carries every host-only mount", check_agent_overlay_carries_host_mounts),
+    ("mount points belong to the runtime user", check_mount_points_belong_to_the_runtime_user),
     ("cross-platform launcher ships for native Windows", check_cross_platform_launcher_ships),
     ("line endings are pinned and self-detected", check_line_endings_are_pinned),
     ("agent gate never blocks sandbox startup", check_agent_gate_does_not_block_startup),
