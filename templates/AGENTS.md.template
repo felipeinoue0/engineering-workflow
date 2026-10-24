@@ -86,6 +86,24 @@ nothing installed but Docker: every host-derived value has an inline default and
 the host-only agent mounts live in `docker-compose.agent.yml`, which this command
 does not load.
 
+### Dev loop (`dev-up`)
+
+```bash
+make dev-up        # start the developer loop — does NOT rebuild
+make dev-restart   # dev-down, then dev-up — also does NOT rebuild
+make dev-build     # the only rebuild path: after a Dockerfile, entrypoint or
+                   # dependency-manifest change
+make dev-down      # stop (volumes kept)
+```
+
+- `dev-up` ends on the log stream. Ctrl-C stops the logs, not the containers.
+- It touches the entrypoint's start marker and re-creates the container, so a
+  sandbox that was started earlier through the demo path (`docker compose up`)
+  does not stay asleep.
+- It never passes `--build`: Compose still builds an image that does not exist,
+  so a cold checkout is unaffected, but a cached image is not rebuilt on every
+  start. A rebuild belongs to `dev-build`.
+
 ### Platforms (Linux / macOS / WSL2 / Windows)
 
 The Makefile targets POSIX hosts. On native Windows, where `make` runs under

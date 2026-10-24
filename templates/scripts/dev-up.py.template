@@ -27,9 +27,10 @@ Usage
     python scripts/dev-up.py <command> [options]
 
 Commands:
-    dev-up        Build/start the sandbox (foreground)
+    dev-up        Start the sandbox (does not rebuild; see dev-build)
     dev-down      Stop the sandbox (volumes kept)
-    dev-restart   down + up --build in one step
+    dev-restart   dev-down followed by dev-up (does not rebuild)
+    dev-build     Rebuild the dev image after Dockerfile/dependency changes
     dev-log       Tail the dev container logs
     dev-exec      Shell into the running dev container
     opencode      Run the AI coding agent inside the dev container
@@ -64,6 +65,12 @@ DEFAULT_WAIT_TIMEOUT = 180
 
 # The service whose state and health the launcher watches.
 DEV_SERVICE = "dev"
+
+# The dev entrypoint's opt-in marker (scripts/dev-entrypoint.sh): with it
+# present the sandbox runs the project's dev command instead of sleeping. It is
+# per-checkout state, so give it a path under `.dev/` (already gitignored) and
+# use the SAME name in the entrypoint template and the Makefile.
+START_MARKER = REPO_ROOT / "<start-marker>"
 
 # The services an `up` starts. The sandbox alone is the default, so a project
 # with one service copies this file unchanged. A project whose compose file
@@ -337,15 +344,17 @@ def ensure_sandbox_running(*, agent: bool) -> None:
     """Bring the stack up without gratuitously rebuilding an existing image.
 
     Mirrors the Makefile's intent: build only when the sandbox was never
-    initialized; otherwise reconcile and wait for readiness. A running stack is
-    left completely untouched so a live `opencode` session is not clobbered.
+    initialized (Compose builds a missing image on its own, so no `--build`
+    flag is needed); otherwise reconcile and wait for readiness. A running
+    stack is left completely untouched so a live `opencode` session is not
+    clobbered.
     """
     files = AGENT_COMPOSE if agent else BASE_COMPOSE
     state = _ps_field(files, DEV_SERVICE, "State")
 
     if not state:
         log("dev is not initialized yet - building and starting the stack (this runs once).")
-        run_compose(files, ["up", "-d", "--build", *DEV_SERVICES])
+        run_compose(files, ["up", "-d", *DEV_SERVICES])
     elif state == "running":
         log("dev is already running - skipping image build.")
     else:
@@ -413,28 +422,50 @@ def agent_note() -> None:
         log("  Starting the application without it; run opencode on the host if needed.")
 
 
+def touch_start_marker() -> None:
+    """Create the entrypoint's opt-in marker before the container starts.
+
+    The entrypoint reads it at container start. A sandbox started earlier
+    through the demo path (`docker compose up`) is already running and asleep,
+    so `dev-up` also re-creates the container — touching the marker alone
+    would leave it asleep.
+    """
+    START_MARKER.parent.mkdir(parents=True, exist_ok=True)
+    START_MARKER.touch()
+
+
 def cmd_dev_up() -> int:
     preflight(require_agent=False)
     agent_note()
     files = AGENT_COMPOSE if agent_available() else BASE_COMPOSE
-    result = run_compose(files, ["up", "--build", *DEV_SERVICES], with_github=True)
-    return result.returncode
+    touch_start_marker()
+    up = run_compose(files, ["up", "-d", "--force-recreate", *DEV_SERVICES], with_github=True)
+    if up.returncode != 0:
+        return up.returncode
+    log("Ctrl-C stops the log stream - the containers keep running (dev-down stops them).")
+    return run_compose(files, ["logs", "-f", *DEV_SERVICES], with_github=True).returncode
 
 
 def cmd_dev_down() -> int:
     require_docker()
-    return run_compose(BASE_COMPOSE, ["down"]).returncode
+    START_MARKER.unlink(missing_ok=True)
+    files = AGENT_COMPOSE if agent_available() else BASE_COMPOSE
+    return run_compose(files, ["down"]).returncode
 
 
 def cmd_dev_restart() -> int:
+    """dev-down followed by dev-up, so the two cannot drift from this pair."""
+    down = cmd_dev_down()
+    if down != 0:
+        return down
+    return cmd_dev_up()
+
+
+def cmd_dev_build() -> int:
+    """Rebuild the dev image - the only path that does, mirroring `dev-build`."""
     preflight(require_agent=False)
-    agent_note()
     files = AGENT_COMPOSE if agent_available() else BASE_COMPOSE
-    down = run_compose(BASE_COMPOSE, ["down"])
-    if down.returncode != 0:
-        return down.returncode
-    result = run_compose(files, ["up", "--build", *DEV_SERVICES], with_github=True)
-    return result.returncode
+    return run_compose(files, ["build", *DEV_SERVICES]).returncode
 
 
 def cmd_dev_log() -> int:
@@ -502,9 +533,10 @@ Usage:
   python scripts/dev-up.py <command> [options]
 
 Commands:
-  dev-up                 Build/start the sandbox in the foreground
+  dev-up                 Start the sandbox (does not rebuild; see dev-build)
   dev-down               Stop the sandbox (volumes kept)
-  dev-restart            Stop, then up --build
+  dev-restart            dev-down followed by dev-up (does not rebuild)
+  dev-build              Rebuild the dev image after Dockerfile/dependency changes
   dev-log                Tail dev container logs
   dev-exec               Shell into the running dev container
   opencode [args...]     Run the AI agent inside the dev container
@@ -529,6 +561,7 @@ COMMANDS = {
     "dev-up": cmd_dev_up,
     "dev-down": cmd_dev_down,
     "dev-restart": cmd_dev_restart,
+    "dev-build": cmd_dev_build,
     "dev-log": cmd_dev_log,
     "dev-exec": cmd_dev_exec,
     "opencode": cmd_opencode,
