@@ -303,4 +303,8 @@ a human maintainer.
 
 ## License
 
+<!-- Proprietary by default, which is the safe starting point: open-sourcing
+     grants permissions that cannot be taken back. When the project reaches a
+     stable release and you decide to open-source it, replace LICENSE with
+     LICENSE-MIT, change <license-name> below to MIT, and update the badge. -->
 <license-name>. See [LICENSE](LICENSE).

@@ -84,7 +84,8 @@ engineering-workflow/
 │   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc), dev-up.py + dev-up.ps1 (native Windows), PATH installers (add_to_path.sh, add_to_path.ps1)
 │   ├── .gitignore.template
 │   ├── dependabot.yml.template
-│   ├── LICENSE.template      # MIT — the project's own license
+│   ├── LICENSE.template      # proprietary (all rights reserved) — the project's own license
+│   ├── LICENSE-MIT.template  # MIT text, swapped in when the project open-sources
 │   ├── LICENSE-APACHE.template # Apache-2.0 text, for Apache-licensed dependencies
 │   └── NOTICE.template       # attribution for those dependencies
 └── .github/                  # GitHub config for THIS repo
@@ -166,6 +167,7 @@ Runs `scripts/validate.py`, which asserts:
 | Apache license template is complete | `templates/LICENSE-APACHE.template` carries all nine sections, the `END OF TERMS AND CONDITIONS` marker, and the appendix with a filled copyright line — a copy truncated after section 9 still opens and reads complete, and what it drops is the appendix, which is where the attribution boilerplate lives |
 | license templates ship their attribution | `templates/NOTICE.template` ships beside `templates/LICENSE-APACHE.template` and names the Apache License, Version 2.0 — Apache-2.0 section 4 requires the attribution to travel with the distribution, and the NOTICE is the small file that ends up in the release archive while the long license text does not |
 | README points at a shipped license | `templates/README.md.template` links `LICENSE`, `templates/LICENSE.template` exists, and the license section's placeholder follows the documented lowercase-hyphenated shape — the template used to link a file the library never shipped, and a placeholder the copying tooling does not recognise is left in the published README |
+| license default is proprietary and MIT ships as an option | `templates/LICENSE.template` carries `All rights reserved` and the copyright placeholders and contains no MIT grant, while `templates/LICENSE-MIT.template` ships the complete MIT text and `templates/AGENTS.md.template` documents the swap — MIT from the first commit grants irrevocable permissions before there is a stable release to license, and tightening afterwards is impossible for the copies already published |
 | branch gate guidance ships in both tiers | `AGENTS.md` and its template both name the gate, call it a guard rail and not a lock, and warn against requiring the CI check on `dev` — a gate that ships as a file but is documented in neither tier is a file nobody turns on, and a required check an administrator can override is not protection |
 | shipped gates cannot swallow a failure | No shipped workflow step, component fragment, or root `check` recipe hides a failure behind `\|\| true` or `2>/dev/null`; a fragment that reports its checks did not run must `exit 1`; the root `check` must collect a component's failure and return it — the exit status of a `for` loop is its last iteration's, so a backend that failed followed by a frontend that passed reported a green `make check`, and a gate that cannot fail is worse than no gate because it is reported as passing |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |

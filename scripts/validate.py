@@ -177,6 +177,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/WORKFLOW_PROMPT.dev.md.template": ["<type>", "<issue-number>", "<slug>", "<description>", "<pr-number>"],
     "templates/.github/workflows/branch-gate.yml.template": ["<type>", "<issue-number>", "<slug>"],
     "templates/LICENSE.template": ["<year>", "<copyright-holder>"],
+    "templates/LICENSE-MIT.template": ["<year>", "<copyright-holder>"],
     "templates/LICENSE-APACHE.template": ["<year>", "<copyright-holder>"],
     "templates/NOTICE.template": ["<project-name>", "<year>", "<copyright-holder>", "<dependency-name>", "<dependency-url>"],
 }
@@ -3505,6 +3506,80 @@ def check_license_templates_ship_their_attribution() -> list[str]:
     return failures
 
 
+def check_license_default_is_proprietary() -> list[str]:
+    """A new project starts closed; opening it later is the maintainer's call.
+
+    The shipped default used to be MIT. That grants irrevocable permissions
+    from the first commit — before the project has a stable release, a settled
+    interface, or any reason to make the grant. Tightening terms afterwards is
+    not possible for the copies already published. Starting proprietary costs
+    nothing to relax later, because the copyright holder owns all
+    contributions and can relicense at the release they choose (eznit is the
+    reference project whose author made exactly that decision).
+
+    So the check is two-sided: the default must carry the proprietary notice
+    and must NOT carry an open-source grant, while the MIT text must still ship
+    complete — a switch that has to retype the license is a switch that gets
+    postponed, and a truncated MIT copy is a broken license that still reads
+    like one.
+    """
+    failures: list[str] = []
+
+    default = ROOT / "templates/LICENSE.template"
+    if not default.exists():
+        failures.append("templates/LICENSE.template: missing — a copied project ships no license at all")
+    else:
+        text = default.read_text()
+        if "All rights reserved" not in text:
+            failures.append(
+                "templates/LICENSE.template: does not carry `All rights reserved` — the "
+                "default is meant to be proprietary"
+            )
+        if "Copyright (c) <year> <copyright-holder>" not in text:
+            failures.append(
+                "templates/LICENSE.template: the copyright line does not carry the "
+                "`<year>`/`<copyright-holder>` placeholders — a copied project ships an "
+                "unresolved or empty attribution"
+            )
+        for grant in ("Permission is hereby granted", "MIT License"):
+            if grant in text:
+                failures.append(
+                    f"templates/LICENSE.template: contains {grant!r} — the default grants "
+                    f"open-source permissions from the first commit, and that cannot be "
+                    f"taken back. `templates/LICENSE-MIT.template` is the opt-in"
+                )
+
+    mit = ROOT / "templates/LICENSE-MIT.template"
+    if not mit.exists():
+        failures.append(
+            "templates/LICENSE-MIT.template: missing — the open-source step has no license "
+            "to swap in, and a maintainer would have to retype it"
+        )
+    else:
+        text = mit.read_text()
+        for needed in (
+            "MIT License",
+            "Copyright (c) <year> <copyright-holder>",
+            "Permission is hereby granted",
+            "THE SOFTWARE IS PROVIDED \"AS IS\"",
+            "OTHER DEALINGS IN THE",
+            "SOFTWARE.",
+        ):
+            if needed not in text:
+                failures.append(
+                    f"templates/LICENSE-MIT.template: does not contain {needed!r} — the MIT "
+                    f"text is incomplete, and a truncated license still reads like one"
+                )
+
+    agents = ROOT / "templates/AGENTS.md.template"
+    if agents.exists() and "LICENSE-MIT" not in agents.read_text():
+        failures.append(
+            "templates/AGENTS.md.template: does not mention `LICENSE-MIT` — the switch from "
+            "proprietary to open-source is documented nowhere the agent reads"
+        )
+    return failures
+
+
 def check_readme_points_at_a_shipped_license() -> list[str]:
     """A license link in the README template must resolve to a shipped file.
 
@@ -3784,6 +3859,7 @@ CHECKS = [
     ("Apache license template is complete", check_apache_license_template_is_complete),
     ("license templates ship their attribution", check_license_templates_ship_their_attribution),
     ("README points at a shipped license", check_readme_points_at_a_shipped_license),
+    ("license default is proprietary and MIT ships as an option", check_license_default_is_proprietary),
     ("branch gate guidance ships in both tiers", check_branch_gate_guidance_ships_in_both_tiers),
     ("shipped gates cannot swallow a failure", check_shipped_gates_cannot_swallow_failures),
     ("this table matches the validator", check_agents_md_documents_every_check),
