@@ -2897,6 +2897,49 @@ def check_line_endings_are_pinned() -> list[str]:
     return failures
 
 
+def check_sandbox_rc_title_needs_a_terminal() -> list[str]:
+    """The sandbox rc must not write the terminal title when stdout is not a tty.
+
+    The rc is sourced by interactive *and* login shells — the Dockerfile copies
+    it to `/etc/profile.d/` — so `bash -lc`/`zsh -lc` run its non-interactive
+    branch. Writing the OSC title sequence there puts escape bytes on stdout,
+    where anything capturing the command's output reads them as the start of the
+    first line. A title with no terminal attached is meaningless, so the write is
+    guarded by `[ -t 1 ]`.
+
+    That guard is one line in two shell dialects (zsh and bash each define
+    `__sandbox_set_title`), nothing else would notice it going missing, and it
+    did go missing until `rat-puzzle-coop` #6 hit it.
+    """
+    rel = "templates/scripts/dev-sandbox-rc.sh.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+
+    lines = path.read_text().splitlines()
+    starts = [
+        i for i, line in enumerate(lines)
+        if line.strip().startswith("__sandbox_set_title() {")
+    ]
+    if len(starts) < 2:
+        return [
+            f"{rel}: found {len(starts)} `__sandbox_set_title` definition(s) — "
+            f"the file must carry one for zsh and one for bash, or one of the "
+            f"two shells gets no prompt at all"
+        ]
+
+    failures: list[str] = []
+    for start in starts:
+        body = lines[start + 1: start + 6]
+        if not any("[ -t 1 ]" in line for line in body):
+            failures.append(
+                f"{rel}:{start + 1}: `__sandbox_set_title` writes the title "
+                f"without a `[ -t 1 ]` guard — a non-interactive shell then puts "
+                f"the OSC escape into the caller's stdout"
+            )
+    return failures
+
+
 def check_agent_gate_does_not_block_startup() -> list[str]:
     """Starting the app must never require the in-container agent.
 
@@ -3848,6 +3891,7 @@ CHECKS = [
     ("mount points belong to the runtime user", check_mount_points_belong_to_the_runtime_user),
     ("cross-platform launcher ships for native Windows", check_cross_platform_launcher_ships),
     ("line endings are pinned and self-detected", check_line_endings_are_pinned),
+    ("sandbox rc writes the title only to a terminal", check_sandbox_rc_title_needs_a_terminal),
     ("agent gate never blocks sandbox startup", check_agent_gate_does_not_block_startup),
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
