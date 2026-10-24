@@ -154,7 +154,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/ISSUE_TEMPLATE/bug_report.md.template": ["<your-github-username>"],
     "templates/.github/ISSUE_TEMPLATE/feature_request.md.template": ["<your-github-username>"],
     "templates/dependabot.yml.template": ["<backend-directory>", "<frontend-directory>"],
-    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>"],
+    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>", "<start-marker>"],
     "templates/docker-compose.yml.template": ["<project-name>", "<host-port>", "<container-port>", "<version>", "<db-user>", "<db-password>", "<db-name>", "<db-host-port>", "<redis-host-port>"],
     "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
     "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
@@ -172,10 +172,12 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/workflows/release.go.yml.template": ["<component-directory>"],
     "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
     "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
+    "templates/scripts/dev-up.py.template": ["<start-marker>"],
     "templates/scripts/dev-sandbox-rc.sh.template": ["<project-name>"],
     "templates/WORKFLOW_PROMPT.dev.md.template": ["<type>", "<issue-number>", "<slug>", "<description>", "<pr-number>"],
     "templates/.github/workflows/branch-gate.yml.template": ["<type>", "<issue-number>", "<slug>"],
     "templates/LICENSE.template": ["<year>", "<copyright-holder>"],
+    "templates/LICENSE-MIT.template": ["<year>", "<copyright-holder>"],
     "templates/LICENSE-APACHE.template": ["<year>", "<copyright-holder>"],
     "templates/NOTICE.template": ["<project-name>", "<year>", "<copyright-holder>", "<dependency-name>", "<dependency-url>"],
 }
@@ -208,7 +210,6 @@ GENERIC_TEMPLATES = {
     "templates/components/makefile.component-python",
     "templates/components/makefile.component-rust",
     "templates/scripts/resolve-gh-token.sh",
-    "templates/scripts/dev-up.py.template",
     "templates/scripts/dev-up.ps1.template",
     "templates/docker-compose.agent.yml.template",
     "templates/.dockerignore.template",
@@ -2958,6 +2959,134 @@ def check_agent_gate_does_not_block_startup() -> list[str]:
     return failures
 
 
+def _python_function_body(source: str, name: str) -> str | None:
+    """Return the indented body of a top-level `def name(...)` in *source*.
+
+    Used to assert what a launcher function does without running it: a check
+    that greps the whole file would match a comment or another function.
+    """
+    lines = source.splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if re.match(rf"^def {re.escape(name)}\s*\(", line)),
+        None,
+    )
+    if start is None:
+        return None
+    body: list[str] = []
+    for line in lines[start + 1:]:
+        if line.strip() and not line.startswith((" ", "\t")):
+            break
+        body.append(line)
+    return "\n".join(body)
+
+
+def check_dev_up_does_not_rebuild() -> list[str]:
+    """`dev-up` starts the loop; `dev-build` is the only path that rebuilds.
+
+    The shipped templates ran `dev-up` with `--build`, so every start resolved
+    the base-image metadata and printed a full step list even on a cache hit —
+    seconds per run, which is what made `dev-up` behave like a rebuild command
+    (eznit #103). The reference project fixed it by separating the two: `up`
+    without `--build` (Compose still builds an image that does not exist, so a
+    cold checkout is unaffected) and an explicit `dev-build`.
+
+    Three further defects shipped alongside it, all silent:
+
+    - no `dev-restart` at all, so a project either hand-rolls it or, with a
+      catch-all absent, gets a make error that names the wrong problem;
+    - `dev-down` ran a bare `docker compose` while `dev-up` used the agent
+      overlay, so the two could disagree about which file set the sandbox was;
+    - the entrypoint's start marker was never created, so a sandbox started
+      through the demo path stayed asleep on the next `dev-up` (eznit #104 is
+      the missing-target variant: a goal that matches no rule must fail, not
+      exit 0).
+
+    The check asserts the recipe text, because the property is about which
+    command runs — not about the launcher's output.
+    """
+    failures: list[str] = []
+    rel = "templates/Makefile.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+    text = path.read_text()
+
+    dev_up = makefile_recipe(text, "dev-up")
+    if dev_up is None:
+        failures.append(f"{rel}: no `dev-up` recipe — the sandbox cannot be started")
+    else:
+        if re.search(r"--build\b", dev_up):
+            failures.append(
+                f"{rel}: `dev-up` still passes `--build` — every start rebuilds (or at "
+                f"least re-resolves the base image) instead of starting"
+            )
+        if "DEV_START_MARKER" not in dev_up:
+            failures.append(
+                f"{rel}: `dev-up` does not touch the entrypoint's start marker — a sandbox "
+                f"started through the demo path stays asleep"
+            )
+
+    dev_down = makefile_recipe(text, "dev-down")
+    if dev_down is None:
+        failures.append(f"{rel}: no `dev-down` recipe")
+    elif "COMPOSE_UP" not in dev_down:
+        failures.append(
+            f"{rel}: `dev-down` does not use `$(COMPOSE_UP)` — it tears down a different "
+            f"file set than `dev-up` started"
+        )
+
+    dev_restart = makefile_recipe(text, "dev-restart")
+    if dev_restart is None:
+        failures.append(
+            f"{rel}: no `dev-restart` target — a project adds one, or a catch-all lets the "
+            f"typo pass as success"
+        )
+    else:
+        if "--build" in dev_restart:
+            failures.append(f"{rel}: `dev-restart` rebuilds — restarts must not")
+        for target in ("dev-down", "dev-up"):
+            if not re.search(rf"\$\(MAKE\)[^\n]*\b{target}\b", dev_restart):
+                failures.append(
+                    f"{rel}: `dev-restart` does not run `{target}` through `$(MAKE)` — the "
+                    f"two halves drift from the real targets"
+                )
+
+    catch_all = makefile_recipe(text, "%")
+    if catch_all is None:
+        failures.append(
+            f"{rel}: no `%:` catch-all — an unknown goal makes make's own error, and a "
+            f"target that silently does nothing is the failure mode this guards"
+        )
+    elif not re.search(r"exit\s+1\b", catch_all):
+        failures.append(f"{rel}: the `%:` catch-all does not exit non-zero — a typo reads as success")
+
+    launcher = ROOT / "templates/scripts/dev-up.py.template"
+    if not launcher.exists():
+        failures.append("templates/scripts/dev-up.py.template: missing")
+    else:
+        source = launcher.read_text()
+        for name in ("cmd_dev_up", "cmd_dev_restart"):
+            body = _python_function_body(source, name)
+            if body is None:
+                failures.append(f"templates/scripts/dev-up.py.template: no `{name}` — the Windows launcher has no equivalent")
+            elif "--build" in body:
+                failures.append(
+                    f"templates/scripts/dev-up.py.template: `{name}` passes --build — the "
+                    f"Makefile stopped rebuilding on start, and the launcher must match"
+                )
+        if not re.search(r'"dev-build"\s*:\s*cmd_dev_build', source):
+            failures.append(
+                "templates/scripts/dev-up.py.template: no `dev-build` command — the rebuild "
+                "path exists for make but not for native Windows"
+            )
+        if "Build/start" in source:
+            failures.append(
+                "templates/scripts/dev-up.py.template: help text still says `Build/start` — "
+                "`dev-up` starts, it does not rebuild"
+            )
+    return failures
+
+
 def check_readme_documents_platforms() -> list[str]:
     """The README template must tell a reader which OS commands to use.
 
@@ -3377,6 +3506,80 @@ def check_license_templates_ship_their_attribution() -> list[str]:
     return failures
 
 
+def check_license_default_is_proprietary() -> list[str]:
+    """A new project starts closed; opening it later is the maintainer's call.
+
+    The shipped default used to be MIT. That grants irrevocable permissions
+    from the first commit — before the project has a stable release, a settled
+    interface, or any reason to make the grant. Tightening terms afterwards is
+    not possible for the copies already published. Starting proprietary costs
+    nothing to relax later, because the copyright holder owns all
+    contributions and can relicense at the release they choose (eznit is the
+    reference project whose author made exactly that decision).
+
+    So the check is two-sided: the default must carry the proprietary notice
+    and must NOT carry an open-source grant, while the MIT text must still ship
+    complete — a switch that has to retype the license is a switch that gets
+    postponed, and a truncated MIT copy is a broken license that still reads
+    like one.
+    """
+    failures: list[str] = []
+
+    default = ROOT / "templates/LICENSE.template"
+    if not default.exists():
+        failures.append("templates/LICENSE.template: missing — a copied project ships no license at all")
+    else:
+        text = default.read_text()
+        if "All rights reserved" not in text:
+            failures.append(
+                "templates/LICENSE.template: does not carry `All rights reserved` — the "
+                "default is meant to be proprietary"
+            )
+        if "Copyright (c) <year> <copyright-holder>" not in text:
+            failures.append(
+                "templates/LICENSE.template: the copyright line does not carry the "
+                "`<year>`/`<copyright-holder>` placeholders — a copied project ships an "
+                "unresolved or empty attribution"
+            )
+        for grant in ("Permission is hereby granted", "MIT License"):
+            if grant in text:
+                failures.append(
+                    f"templates/LICENSE.template: contains {grant!r} — the default grants "
+                    f"open-source permissions from the first commit, and that cannot be "
+                    f"taken back. `templates/LICENSE-MIT.template` is the opt-in"
+                )
+
+    mit = ROOT / "templates/LICENSE-MIT.template"
+    if not mit.exists():
+        failures.append(
+            "templates/LICENSE-MIT.template: missing — the open-source step has no license "
+            "to swap in, and a maintainer would have to retype it"
+        )
+    else:
+        text = mit.read_text()
+        for needed in (
+            "MIT License",
+            "Copyright (c) <year> <copyright-holder>",
+            "Permission is hereby granted",
+            "THE SOFTWARE IS PROVIDED \"AS IS\"",
+            "OTHER DEALINGS IN THE",
+            "SOFTWARE.",
+        ):
+            if needed not in text:
+                failures.append(
+                    f"templates/LICENSE-MIT.template: does not contain {needed!r} — the MIT "
+                    f"text is incomplete, and a truncated license still reads like one"
+                )
+
+    agents = ROOT / "templates/AGENTS.md.template"
+    if agents.exists() and "LICENSE-MIT" not in agents.read_text():
+        failures.append(
+            "templates/AGENTS.md.template: does not mention `LICENSE-MIT` — the switch from "
+            "proprietary to open-source is documented nowhere the agent reads"
+        )
+    return failures
+
+
 def check_readme_points_at_a_shipped_license() -> list[str]:
     """A license link in the README template must resolve to a shipped file.
 
@@ -3646,6 +3849,7 @@ CHECKS = [
     ("cross-platform launcher ships for native Windows", check_cross_platform_launcher_ships),
     ("line endings are pinned and self-detected", check_line_endings_are_pinned),
     ("agent gate never blocks sandbox startup", check_agent_gate_does_not_block_startup),
+    ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
 
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
@@ -3655,6 +3859,7 @@ CHECKS = [
     ("Apache license template is complete", check_apache_license_template_is_complete),
     ("license templates ship their attribution", check_license_templates_ship_their_attribution),
     ("README points at a shipped license", check_readme_points_at_a_shipped_license),
+    ("license default is proprietary and MIT ships as an option", check_license_default_is_proprietary),
     ("branch gate guidance ships in both tiers", check_branch_gate_guidance_ships_in_both_tiers),
     ("shipped gates cannot swallow a failure", check_shipped_gates_cannot_swallow_failures),
     ("this table matches the validator", check_agents_md_documents_every_check),

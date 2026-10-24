@@ -86,6 +86,24 @@ nothing installed but Docker: every host-derived value has an inline default and
 the host-only agent mounts live in `docker-compose.agent.yml`, which this command
 does not load.
 
+### Dev loop (`dev-up`)
+
+```bash
+make dev-up        # start the developer loop — does NOT rebuild
+make dev-restart   # dev-down, then dev-up — also does NOT rebuild
+make dev-build     # the only rebuild path: after a Dockerfile, entrypoint or
+                   # dependency-manifest change
+make dev-down      # stop (volumes kept)
+```
+
+- `dev-up` ends on the log stream. Ctrl-C stops the logs, not the containers.
+- It touches the entrypoint's start marker and re-creates the container, so a
+  sandbox that was started earlier through the demo path (`docker compose up`)
+  does not stay asleep.
+- It never passes `--build`: Compose still builds an image that does not exist,
+  so a cold checkout is unaffected, but a cached image is not rebuilt on every
+  start. A rebuild belongs to `dev-build`.
+
 ### Platforms (Linux / macOS / WSL2 / Windows)
 
 The Makefile targets POSIX hosts. On native Windows, where `make` runs under
@@ -354,12 +372,19 @@ them whenever the repository is transferred.
 - Dependabot targeting `dev` — see `.github/dependabot.yml`, copied from
   `dependabot.yml.template`.
 
-**Licensing:** copy `LICENSE` (MIT by default) to the project root, and set
-the README's license name and badge to match. If the project depends on
-Apache-2.0 libraries, copy `LICENSE-APACHE` and `NOTICE` beside it and list
-each dependency in the NOTICE: Apache-2.0 section 4 requires the attribution
-to travel with the distribution, and the NOTICE is the small file that
-usually gets left out of the release archive.
+**Licensing:** copy `LICENSE` to the project root. It ships **proprietary —
+all rights reserved** on purpose: a project starts closed, and the maintainer
+opens it when there is a stable release worth publishing. Set `<year>` and
+`<copyright-holder>`, and set the README's license name and badge to match.
+
+When you decide to open-source, swap the file — `LICENSE-MIT` carries the MIT
+text with the same placeholders — update the badge, and commit the change on
+its own. The copyright holder owns all contributions, so nothing else is
+needed. If the project depends on Apache-2.0 libraries, copy `LICENSE-APACHE`
+and `NOTICE` beside the project license and list each dependency in the
+NOTICE: Apache-2.0 section 4 requires the attribution to travel with the
+distribution, and the NOTICE is the small file that usually gets left out of
+the release archive.
 
 ### Milestones
 

@@ -189,17 +189,23 @@ rather than `/mnt/c` for reliable file watching and much faster hot reload.
 ### Quick start
 
 ```bash
-make dev-up      # start the dev environment
+make dev-up      # start the dev environment (does not rebuild)
 make check       # run tests, lint, and build
 make dev-down    # stop
 ```
+
+`dev-up` ends on the log stream: Ctrl-C stops the logs, not the containers.
+After an edit to a Dockerfile, the entrypoint, or a dependency manifest, run
+`make dev-build` once — `dev-up` deliberately does not rebuild.
 
 ### Commands
 
 | Command | What it does |
 |---|---|
 | `make check` | tests + lint + build |
-| `make dev-up` | start the dev environment |
+| `make dev-up` | start the dev environment (does not rebuild) |
+| `make dev-restart` | restart it: `dev-down` then `dev-up` |
+| `make dev-build` | rebuild the dev image after Dockerfile/dependency changes |
 | `make dev-shell` | shell inside the dev environment |
 | `make screenshots` | regenerate the README screenshots |
 <!-- optional — keep for a project that ships a binary
@@ -297,4 +303,8 @@ a human maintainer.
 
 ## License
 
+<!-- Proprietary by default, which is the safe starting point: open-sourcing
+     grants permissions that cannot be taken back. When the project reaches a
+     stable release and you decide to open-source it, replace LICENSE with
+     LICENSE-MIT, change <license-name> below to MIT, and update the badge. -->
 <license-name>. See [LICENSE](LICENSE).

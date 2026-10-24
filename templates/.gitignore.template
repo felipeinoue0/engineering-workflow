@@ -44,6 +44,9 @@ build/
 # Docker
 docker-compose.override.yml
 
+# Dev sandbox per-checkout state (the entrypoint's start marker)
+.dev/
+
 # IDE
 *.iml
 .classpath

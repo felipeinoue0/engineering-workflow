@@ -14,7 +14,8 @@ COMPONENTS := <backend-directory> <frontend-directory>
 # itself recurses, and the recipe below refuses to do that.
 RELEASE_COMPONENT ?= <backend-directory>
 
-.PHONY: help check check-self check-local release release-guard clean dev-up dev-down dev-shell dev-opencode dev-opencode-auto dev-log dev-build reset \
+.PHONY: help check check-self check-local release release-guard clean \
+        dev-up dev-down dev-restart dev-shell dev-opencode dev-opencode-auto dev-log dev-build reset \
         preflight require-agent prepare-agent-mounts opencode-version opencode-upgrade screenshots
 
 # Extra flags for the opencode invocation. `make opencode-auto` /
@@ -67,6 +68,8 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
 	@printf '\n  \033[36m%-30s\033[0m %s\n' "docker compose up" "run the project with no host prerequisites (any OS)"
 	@printf '  \033[36m%-30s\033[0m %s\n' "scripts/dev-up.py" "native Windows: python scripts/dev-up.py dev-up"
+	@printf '\n  %s\n' "dev-up does not rebuild: run make dev-build after a Dockerfile or"
+	@printf '  %s\n' "entrypoint change. dev-restart is dev-down followed by dev-up."
 
 # Every component's checks run, and every failure is collected. The exit
 # status of a `for` loop is the status of its LAST iteration, so a backend
@@ -191,20 +194,69 @@ opencode-upgrade: ## Upgrade host opencode and refresh the dev sandbox
 # HOST_UID/HOST_GID need no explicit export here: docker-compose.yml defaults
 # them, and the exported values above supply the host's real identity when make
 # is running on the host. Only the GitHub token is resolved at up-time.
-dev-up: preflight ## Start the dev sandbox (foreground; Ctrl+C stops it)
-	@GH_TOKEN=$$(scripts/resolve-gh-token.sh 2>/dev/null) GITHUB_TOKEN=$$(scripts/resolve-gh-token.sh 2>/dev/null) $(COMPOSE_UP) up --build dev
+#
+# The marker file is the dev entrypoint's opt-in (scripts/dev-entrypoint.sh):
+# with it present the sandbox runs <dev-command> instead of sleeping. It is
+# per-checkout state, created by `dev-up` and removed by `dev-down`, so give it
+# a path under `.dev/` (already gitignored) and use the SAME name in the
+# entrypoint template.
+DEV_START_MARKER ?= <start-marker>
+
+# dev-up starts the developer loop and does NOT pass `--build`. Building on
+# every start is what made `dev-up` behave like `dev-build`: BuildKit resolves
+# the base-image metadata and prints a full step list even on a cache hit,
+# costing seconds on every run (eznit #103). Compose still builds an image that
+# does not exist yet when a started service needs it, so a cold checkout is
+# unaffected. What stops being automatic is an edit to a Dockerfile or to a
+# script COPYed into the image — `make dev-build` is that path, and it exists
+# for exactly this reason.
+#
+# The marker is touched and the service re-created (`--force-recreate`) because
+# the entrypoint reads the marker when the container *starts*: a plain `up`
+# leaves an already-running sandbox asleep, which is what made a second
+# `dev-up` look like it had done nothing.
+#
+# The token is resolved ONCE and passed to the one command that needs it. Two
+# substitutions can disagree, and Compose re-creates a container whose
+# configuration differs from the running one — so a token on one command and
+# not the next restarts the sandbox seconds after it started.
+dev-up: preflight ## Start the dev sandbox (does not rebuild; see dev-build)
+	@printf '\n  starting the dev sandbox:\n'
+	@printf '  %s\n' "Ctrl-C stops the log stream — the containers keep running."
+	@printf '  %s\n' "Stop them with \"make dev-down\"."
+	@marker="$(DEV_START_MARKER)"; mkdir -p "$$(dirname "$$marker")" && touch "$$marker"
+	@set -e; \
+	  token="$$(scripts/resolve-gh-token.sh 2>/dev/null)"; \
+	  GH_TOKEN="$$token" GITHUB_TOKEN="$$token" $(COMPOSE_UP) up -d --force-recreate dev
+	@$(COMPOSE_UP) logs -f dev
 
 dev-down: ## Stop the dev sandbox (keeps volumes)
-	@docker compose down
+	@rm -f $(DEV_START_MARKER)
+	@$(COMPOSE_UP) down
 
 dev-log: ## Tail dev sandbox logs
-	@docker compose logs -f dev
+	@$(COMPOSE_UP) logs -f dev
 
+# The only path that rebuilds an image. Run it after an edit to a Dockerfile,
+# the entrypoint, or a dependency manifest — `dev-up` deliberately does not.
 dev-build: check-identity ## Rebuild the dev image after Dockerfile/dependency changes
-	@docker compose build dev
+	@$(COMPOSE_UP) build dev
 
-reset: ## Stop everything and wipe volumes (clean slate)
-	@docker compose down -v
+# The two halves are the real targets, run through $(MAKE) so this one cannot
+# drift from them: the marker removal in `dev-down` and the marker touch,
+# recreate and log tail in `dev-up` stay in a single place. Like `dev-up` it
+# ends on the log stream, so Ctrl-C leaves the sandbox running.
+dev-restart: ## Restart the dev sandbox: dev-down, then dev-up (does not rebuild)
+	@$(MAKE) --no-print-directory dev-down
+	@$(MAKE) --no-print-directory dev-up
+
+# Deliberately not called `clean`: `down -v` removes the named volumes, and one
+# of them may hold the local database. This wipes local data along with the
+# build caches, so the message says so.
+reset: ## Stop everything and wipe volumes — INCLUDING any local database
+	@echo "This removes the local data volumes as well as the build caches." >&2
+	@rm -f $(DEV_START_MARKER)
+	@$(COMPOSE_UP) down --volumes
 
 shell: dev-shell
 opencode: dev-opencode
@@ -214,10 +266,28 @@ dev-shell: preflight ## Open a shell inside the dev sandbox
 	@$(COMPOSE_UP) exec dev bash || $(COMPOSE_UP) run --rm dev bash
 
 dev-opencode: preflight require-agent ## Run the AI coding agent inside the dev sandbox
-	@if [ -z "$$(docker compose ps -q dev 2>/dev/null)" ]; then echo "[opencode] starting dev stack..."; GH_TOKEN=$$(scripts/resolve-gh-token.sh 2>/dev/null) GITHUB_TOKEN=$$(scripts/resolve-gh-token.sh 2>/dev/null) $(COMPOSE_UP) up -d dev; fi
+	@if [ -z "$$(docker compose ps -q dev 2>/dev/null)" ]; then \
+	  echo "[opencode] starting dev stack..."; \
+	  token="$$(scripts/resolve-gh-token.sh 2>/dev/null)"; \
+	  GH_TOKEN="$$token" GITHUB_TOKEN="$$token" $(COMPOSE_UP) up -d dev; fi
 	@if [ -t 0 ]; then $(COMPOSE_UP) exec -it dev zsh -lc "cd /workspace && opencode $(OPENCODE_ARGS)" || $(COMPOSE_UP) exec -it dev bash -lc "opencode $(OPENCODE_ARGS)"; else $(COMPOSE_UP) exec -T dev zsh -lc "cd /workspace && opencode $(OPENCODE_ARGS)" || $(COMPOSE_UP) exec -T dev bash -lc "opencode $(OPENCODE_ARGS)"; fi
 
 # Same recipe, with --auto: auto-approve permissions that are not explicitly
 # denied (every secret-file deny rule still applies).
 dev-opencode-auto: OPENCODE_ARGS = --auto
 dev-opencode-auto: dev-opencode
+
+# --- Goals that name no target -----------------------------------------------
+# A goal that matches no rule is a typo, and a typo that exits 0 is the worst
+# kind: the caller reads it as success and goes on to debug state that never
+# changed. eznit's `make dev-restart` was exactly that (#104) — the target did
+# not exist, and nothing said so.
+#
+# A project that adds a target taking arguments through extra goals (the
+# `$(filter-out $@,$(MAKECMDGOALS))` pattern) must list those goals here, or
+# this rule will reject them.
+%:
+	@echo "ERROR: no rule to make target '$@'." >&2
+	@echo "       'make help' lists the targets." >&2
+	@exit 1
+
