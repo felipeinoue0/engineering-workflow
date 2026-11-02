@@ -1,0 +1,27 @@
+# 🧭 <project-name>
+
+**<project-description>**
+
+[![CI](<github-repo-url>/actions/workflows/ci.yml/badge.svg?branch=main)](<github-repo-url>/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-<license>-blue)](<github-repo-url>/blob/main/LICENSE)
+
+---
+
+## 🚀 Start in thirty seconds
+
+1. Follow **[How to use](<github-repo-url>#-how-to-use)** in the README
+2. Run the project using the steps provided
+3. See **[Screenshots](<github-repo-url>#-screenshots)** for a tour
+
+## 🎯 Pick your path
+
+| I want to… | Go here |
+| --- | --- |
+| **use the project** | [README — How to use](<github-repo-url>#-how-to-use) |
+| **develop locally** | [README — How to develop](<github-repo-url>#-how-to-develop) |
+| **report an issue** | [Issues](<github-repo-url>/issues) |
+| **download a release** | [Releases](<github-repo-url>/releases) |
+
+---
+
+📖 [README](<github-repo-url>) · 🧪 [Issues](<github-repo-url>/issues) · 🎯 [Milestones](<github-repo-url>/milestones)

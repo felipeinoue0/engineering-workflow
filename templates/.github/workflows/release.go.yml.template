@@ -9,8 +9,13 @@ name: Release
 # Every target is built on ubuntu-latest. Go cross-compiles with
 # CGO_ENABLED=0, so one runner image produces all six binaries and the
 # archives are the same ones a developer gets from `make release` locally.
-# The alternative — a runner per operating system — multiplies the images and
-# the chances of a platform-only failure for no gain.
+#
+# A skipped or failed job must never leave a partial draft behind: `publish`
+# depends on every build job, and it refuses to add assets to a release that is
+# already published.
+#
+# Skipped is not passed: a run that never triggered or whose jobs were all
+# gated out published nothing, and no green badge means the binaries are there.
 
 on:
   push:
@@ -142,31 +147,137 @@ jobs:
       # Only this job writes; the build jobs read the repository.
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
         with:
           path: build/dist
           merge-multiple: true
 
-      - name: Create the release
+      - name: Flatten into one asset directory
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          find build/dist -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.apk' \) -exec cp -v {} assets/ \;
+          echo "collected $(find assets -maxdepth 1 -type f | wc -l) archives"
+
+      - name: Write checksums.txt
+        run: |
+          set -euo pipefail
+          cd assets
+          mapfile -t archives < <(find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.apk' \) -printf '%f\n' | sort)
+          if [ "${#archives[@]}" -lt 1 ]; then
+            echo "::error::no archives found to publish"
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > checksums.txt
+          cat checksums.txt
+
+      - name: Compose the release description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.guard.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          cat > header.md <<'EOF'
+          ## 📦 <project-name> @VERSION@
+
+          Built from `@COMMIT@` · [workflow run](@RUN@)
+
+          ## 📦 Download
+
+          | | Platform | Asset |
+          |:--:|---|---|
+          | 🐧 | **Linux amd64** | `<project-name>_@VERSION@_linux_amd64.tar.gz` |
+          | 🐧 | **Linux arm64** | `<project-name>_@VERSION@_linux_arm64.tar.gz` |
+          | 🪟 | **Windows amd64** | `<project-name>_@VERSION@_windows_amd64.zip` |
+          | 🪟 | **Windows arm64** | `<project-name>_@VERSION@_windows_arm64.zip` |
+          | 🍎 | **macOS amd64** | `<project-name>_@VERSION@_darwin_amd64.tar.gz` |
+          | 🍎 | **macOS arm64** | `<project-name>_@VERSION@_darwin_arm64.tar.gz` |
+
+          ## ✅ Verify
+
+          ```sh
+          sha256sum -c checksums.txt        # macOS: shasum -a 256 -c checksums.txt
+          ```
+
+          ## ⚠️ What this build does not do
+
+          - See the project README for known limitations and verification status.
+
+          <details>
+          <summary>🧾 Every change</summary>
+
+          EOF
+
+          sed -i "s|@VERSION@|$VERSION|g; s|@COMMIT@|$COMMIT|g; s|@RUN@|$RUN_URL|g" header.md
+
+          if grep -nE '@[A-Z_]+@' header.md; then
+            echo "::error::header.md still carries an unsubstituted placeholder"
+            exit 1
+          fi
+
+          set +e
+          stray="$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' header.md | grep -vxF -e "$VERSION")"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ] && [ -n "$stray" ]; then
+            echo "::error::a release version is typed into the header: $(printf '%s\n' "$stray" | sort -u | tr '\n' ' ')— use @VERSION@"
+            exit 1
+          fi
+
+          if ./scripts/release-notes.sh "$REPO" "$VERSION" "$COMMIT" > changes.md 2>release-notes.err; then
+            :
+          else
+            echo "::warning::release-notes.sh failed; shipping the curated header only"
+            sed 's/^/  /' release-notes.err >&2
+            printf '_Automatic release notes were unavailable for %s. See the full commit list:\n%s/commits/%s_\n' \
+              "$VERSION" "$GITHUB_SERVER_URL/$REPO" "$COMMIT" > changes.md
+          fi
+
+          { cat header.md; cat changes.md; printf '\n</details>\n'; } > release-notes.md
+
+      - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.guard.outputs.tag }}
         run: |
           set -euo pipefail
-          cd build/dist
+          cd assets
+          mapfile -t files < <(find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.apk' \) -printf '%f\n' | sort)
+          files+=(checksums.txt)
+          echo "uploading ${#files[@]} assets"
 
-          # Checksums are written next to the archives with relative names, so
-          # a user can verify a download with `sha256sum -c checksums.txt`.
-          # The archive list is explicit: a glob that included the file being
-          # written would checksum itself.
-          sha256sum ./*.tar.gz ./*.zip > checksums.txt
-
-          gh release create "${TAG}" ./*.tar.gz ./*.zip checksums.txt \
-            --verify-tag \
-            --title "${TAG}" \
-            --generate-notes
-
-# A `paths:` filter the change never touches means the workflow does not
-# trigger at all, and a triggered run whose jobs were all gated out reports
-# `skipped`, not `passed`. Skipped is not passed: a release that did not run
-# published nothing, and no green badge means the binaries are there.
+          state=""
+          if release_json="$(gh release view "$TAG" --json isDraft 2>&1)"; then
+            if is_draft="$(printf '%s\n' "$release_json" | jq -r '.isDraft')"; then
+              if [ "$is_draft" = "true" ]; then
+                state="true"
+              elif [ "$is_draft" = "false" ]; then
+                state="false"
+              fi
+            fi
+          fi
+          case "$state" in
+            true)
+              echo "draft $TAG exists — updating description and assets"
+              gh release edit "$TAG" --title "$TAG" --notes-file ../release-notes.md --draft
+              gh release upload "$TAG" "${files[@]}" --clobber
+              ;;
+            false)
+              echo "::error::release $TAG is already published — refusing to touch it"
+              exit 1
+              ;;
+            *)
+              gh release create "$TAG" \
+                --verify-tag \
+                --title "$TAG" \
+                --notes-file ../release-notes.md \
+                "${files[@]}"
+              ;;
+          esac
