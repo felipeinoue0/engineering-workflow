@@ -316,6 +316,13 @@ can set them for you. Verify them once after a transfer.
 - Use `gh issue edit <number> --milestone "<milestone-name>"`
 - Track milestone progress on the GitHub Milestones page
 
+### Project board
+
+- Use GitHub Projects (classic or Projects v2) to visualize work across the board (Backlog → Todo → In Progress → Review → Done).
+- Link issues and PRs to the project board; keep cards moving with the workflow steps above.
+- Use board fields/statuses to reflect `issue → branch → PR → merge` state rather than duplicating it in comments.
+- For automation, prefer built-in workflows or `gh project` commands — document any project-specific board in `PROJECT_CONTEXT.md`.
+
 ### Agents
 
 Agent definitions live in `opencode.json` and `.opencode/agents/`:
