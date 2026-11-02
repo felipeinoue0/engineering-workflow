@@ -21,23 +21,28 @@
   Strip everything from here to the closing marker before committing.
 -->
 
-<h1 align="center">
+<div align="center">
+
+<h1>
   <img src="docs/screenshots/logo.svg" width="56" alt="<project-name> logo">
   <br>
   <project-name>
 </h1>
 
-<p align="center"><one sentence: what this is and who it is for></p>
+<p><one sentence: what this is and who it is for></p>
 
-<p align="center">
+<p>
   <a href="<github-repo-url>/actions/workflows/ci.yml"><img src="<github-repo-url>/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <img src="https://img.shields.io/badge/<stack>-<version>-informational" alt="<stack>">
   <a href="<github-repo-url>/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-<license>-blue" alt="License"></a>
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL2%20%7C%20Windows-4c8bf5" alt="Platforms">
+  <a href="<github-repo-url>/releases"><img src="https://img.shields.io/github/v/release/<owner>/<repo>?color=22c55e&label=release" alt="Latest release"></a>
 </p>
 
-<p align="center">
+<p>
   <img src="docs/screenshots/00-overview-dark.png" width="880" alt="<project-name> overview">
 </p>
+
+</div>
 
 ---
 
@@ -51,6 +56,7 @@
 - [How to develop](#how-to-develop)
 - [Troubleshooting](#troubleshooting)
 - [Tech stack](#tech-stack)
+- [What is not proven](#what-is-not-proven)
 - [License](#license)
 
 ## About
@@ -300,6 +306,16 @@ This project was built with an AI coding agent
 ([opencode](https://opencode.ai)) making the code changes, guided and reviewed by
 a human maintainer.
 -->
+
+## What is not proven
+
+This project says what it verified.
+
+- **<claim>** — <state> *(e.g., not run on real hardware)*
+- **<claim>** — <state>
+
+Running the app and reporting what happened is the most useful contribution
+right now.
 
 ## License
 

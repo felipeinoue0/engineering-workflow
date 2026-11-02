@@ -1,8 +1,19 @@
-# Engineering Workflow
+<div align="center">
 
-Reusable AI-agent development workflow for OpenCode. Configure any project with a proven 6-phase methodology, starter templates, and reference agent definitions.
+# 🧭 Engineering Workflow
 
-## What's Inside
+**Reusable AI-agent development workflow for OpenCode.**
+
+Configure any project with a proven 6-phase methodology, starter templates, and reference agent definitions.
+
+[![License: Proprietary](https://img.shields.io/badge/license-Proprietary-red)](#license)
+[![Templates](https://img.shields.io/badge/templates-100%2B-8250df)](templates/)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL2%20%7C%20Windows-4c8bf5)](#platforms)
+[![Validated](https://img.shields.io/badge/validated-%60make%20check%60-22c55e)](#validation)
+
+</div>
+
+## ✨ What's inside
 
 ```
 engineering-workflow/
@@ -19,7 +30,7 @@ Run `make check` to validate the library after changing anything here — it
 asserts the shipped configs parse, the templates still carry their placeholders,
 the reference files do not, and the secret-file guard still denies real secrets.
 
-## How to Use
+## 🚀 How to use
 
 ### Option A: Run the workflow on an existing project
 
@@ -45,8 +56,8 @@ For a repository that exists but has no implementation yet, the workflow's job i
 1. fill `PROJECT_CONTEXT.md` from your brief
 2. configure `AGENTS.md`, `opencode.json`, and `.opencode/` (agents, instructions, skills)
 3. add the `Makefile`, a CI workflow, Dependabot, `CODEOWNERS`, and issue/PR templates
-3. create the `dev` branch, a milestone, the setup issue, and the setup PR → merge to `dev`
-4. **stop** — no application code. The implementation issues follow, in the build
+4. create the `dev` branch, a milestone, the setup issue, and the setup PR → merge to `dev`
+5. **stop** — no application code. The implementation issues follow, in the build
    order recorded in `PROJECT_CONTEXT.md`, each with its own issue and branch.
 
 The agent **adapts** the reusable files rather than copying them: placeholders get
@@ -54,13 +65,13 @@ real values, inapplicable sections are deleted, and the library's own changelog 
 provenance are stripped. A file that still carries another project's commands or
 history is a defect.
 
-## Prerequisites
+## 🧰 Prerequisites
 
 - [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Docker Compose template if your project runs its dev environment in a container
 - Git configured
 - OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs). Upgrade it with `make opencode-upgrade` (the binary lives on the host and is mounted read-only into the dev sandbox, so it can only be upgraded there).
 
-## 6-Phase Methodology
+## 🧭 6-phase methodology
 
 The workflow follows a structured approach:
 
@@ -73,7 +84,7 @@ The workflow follows a structured approach:
 | **5. Record** | Log improvements in the changelog |
 | **6. Validate** | Verify correctness and no secrets leaked |
 
-## Templates Available
+## 📦 Templates available
 
 | Template | Purpose |
 |----------|---------|
@@ -121,11 +132,12 @@ The workflow follows a structured approach:
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
 | `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
 | `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline) |
-| `LICENSE.template` | MIT license for the project itself — copy it to the project root and set the README's license name to match |
+| `LICENSE.template` | Proprietary license by default — copy it to the project root and set the README's license name to match |
+| `LICENSE-MIT.template` | MIT license text, for projects that choose to open-source under MIT |
 | `LICENSE-APACHE.template` | Apache-2.0 license text, for projects that depend on Apache-2.0 libraries |
 | `NOTICE.template` | Attribution for those Apache-2.0 dependencies — Apache-2.0 section 4 requires the attribution to travel with the distribution |
 
-## Placeholders
+## 🔖 Placeholders
 
 Every `<placeholder>` must be replaced before the workflow functions. Copying a
 template without filling these produces a valid-looking but silent no-op.
@@ -182,7 +194,7 @@ cp -r templates/.opencode/.gitignore       ../myproject/.opencode/.gitignore
 Note `.opencode/.gitignore` is an exception: it has no `.template` suffix,
 because it needs no configuration and must ship byte-for-byte.
 
-## Philosophy
+## 🧠 Philosophy
 
 - **Conditional over mandatory** — Rules use "when applicable", "if the project provides..."
 - **Project-specific values stay out** — The workflow never contains project names, URLs, or credentials
@@ -190,6 +202,12 @@ because it needs no configuration and must ship byte-for-byte.
 - **Parallel when beneficial** — Parallel agents for independent tasks, sequential for dependent ones
 - **Documentation accuracy** — Verify claims match actual project state
 
-## License
+## ⚠️ What this library does not do
+
+- **No application code.** This is a template library only — there is no backend, frontend, or runtime to execute.
+- **`make check` validates shape, not behavior.** It asserts file structure, placeholders, and workflow guardrails; it does not build or test a consuming project.
+- **Release workflow changes are unverified until they run.** A workflow change proves nothing until a tagged run executes it — skipped is not passed.
+
+## 📄 License
 
 Proprietary. All rights reserved.

@@ -171,6 +171,7 @@ Runs `scripts/validate.py`, which asserts:
 | license default is proprietary and MIT ships as an option | `templates/LICENSE.template` carries `All rights reserved` and the copyright placeholders and contains no MIT grant, while `templates/LICENSE-MIT.template` ships the complete MIT text and `templates/AGENTS.md.template` documents the swap — MIT from the first commit grants irrevocable permissions before there is a stable release to license, and tightening afterwards is impossible for the copies already published |
 | branch gate guidance ships in both tiers | `AGENTS.md` and its template both name the gate, call it a guard rail and not a lock, and warn against requiring the CI check on `dev` — a gate that ships as a file but is documented in neither tier is a file nobody turns on, and a required check an administrator can override is not protection |
 | shipped gates cannot swallow a failure | No shipped workflow step, component fragment, or root `check` recipe hides a failure behind `\|\| true` or `2>/dev/null`; a fragment that reports its checks did not run must `exit 1`; the root `check` must collect a component's failure and return it — the exit status of a `for` loop is its last iteration's, so a backend that failed followed by a frontend that passed reported a green `make check`, and a gate that cannot fail is worse than no gate because it is reported as passing |
+| release template uses curated header and PR-based release notes | `templates/.github/workflows/release.go.yml.template` uses `scripts/release-notes.sh` (PR-based grouping by label), writes a curated emoji header with Download/Verify sections, guards against unsubstituted placeholders/stale versions, and states skipped is not passed — because squash merges make `--generate-notes` miss shipped changes and the header must stay fail-loud |
 | This table matches the validator | The rows above are checked against `scripts/validate.py`'s own check list — documentation that can silently drift from the code it documents is the defect |
 
 Every check here guards a failure mode that is otherwise silent — a rule that looks shipped but is not, a run that looks green but executed nothing. The last row guards the table itself: it was stale for three commits after #25 added checks, because nothing compared it to anything. Standard library only, so CI needs no install step.
@@ -314,6 +315,13 @@ can set them for you. Verify them once after a transfer.
 - Milestones represent releases or sprint iterations
 - Use `gh issue edit <number> --milestone "<milestone-name>"`
 - Track milestone progress on the GitHub Milestones page
+
+### Project board
+
+- Use GitHub Projects (classic or Projects v2) to visualize work across the board (Backlog → Todo → In Progress → Review → Done).
+- Link issues and PRs to the project board; keep cards moving with the workflow steps above.
+- Use board fields/statuses to reflect `issue → branch → PR → merge` state rather than duplicating it in comments.
+- For automation, prefer built-in workflows or `gh project` commands — document any project-specific board in `PROJECT_CONTEXT.md`.
 
 ### Agents
 

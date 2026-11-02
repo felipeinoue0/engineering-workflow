@@ -220,6 +220,9 @@ GENERIC_TEMPLATES = {
     "templates/scripts/add_to_path.sh.template",
     "templates/scripts/add_to_path.ps1.template",
     "templates/docs/screenshots/README.md.template",
+    "templates/docs/wiki/README.md.template",
+    "templates/docs/wiki/Home.md.template",
+    "templates/docs/wiki/_Sidebar.md.template",
 }
 
 # A placeholder in a reference file: <lowercase-hyphenated>. Deliberately does
@@ -2145,10 +2148,10 @@ README_REQUIRED_SECTIONS = [
 
 def _slugify_heading(text: str) -> str:
     """Approximate GitHub's heading anchor slug: lowercase, drop punctuation,
-    spaces to hyphens."""
-    lowered = text.strip().lower()
+    spaces to hyphens. GitHub does not strip leading emoji/punctuation."""
+    lowered = text.lower()
     kept = re.sub(r"[^\w\s-]", "", lowered, flags=re.UNICODE)
-    return re.sub(r"\s+", "-", kept.strip())
+    return re.sub(r"\s+", "-", kept).strip("-")
 
 
 def check_readme_template_is_reader_first() -> list[str]:
@@ -2207,12 +2210,17 @@ def check_readme_template_is_reader_first() -> list[str]:
         if _slugify_heading(section) not in toc_targets:
             failures.append(f"templates/README.md.template: `## {section}` is missing from the Table of contents")
 
-    if "How to use" in headings and "How to develop" in headings:
-        if headings.index("How to use") > headings.index("How to develop"):
+    heading_norms = [_slugify_heading(h) for h in headings]
+    try:
+        use_idx = heading_norms.index(_slugify_heading("How to use"))
+        dev_idx = heading_norms.index(_slugify_heading("How to develop"))
+        if use_idx > dev_idx:
             failures.append(
                 "templates/README.md.template: `How to develop` precedes `How to use` — "
                 "the README must read for the user before the developer"
             )
+    except ValueError:
+        pass
 
     if "<github-repo-url>" not in path.read_text():
         failures.append("templates/README.md.template: no `<github-repo-url>` placeholder — the repository link is mandatory")
@@ -3844,6 +3852,25 @@ def check_shipped_gates_cannot_swallow_failures() -> list[str]:
     return failures
 
 
+def check_release_template_has_curated_header() -> list[str]:
+    path = ROOT / "templates/.github/workflows/release.go.yml.template"
+    if not path.exists():
+        return [f"{path.relative_to(ROOT)}: missing"]
+    text = path.read_text()
+    failures: list[str] = []
+    if "--generate-notes" in text and "release-notes.sh" not in text:
+        failures.append("templates/.github/workflows/release.go.yml.template: relies on --generate-notes which misses squash-merged PRs — use scripts/release-notes.sh")
+    if "release-notes.sh" not in text:
+        failures.append("templates/.github/workflows/release.go.yml.template: must invoke scripts/release-notes.sh")
+    for token in ["@VERSION@", "@COMMIT@", "@RUN@"]:
+        if token not in text:
+            failures.append(f"templates/.github/workflows/release.go.yml.template: missing placeholder {token}")
+    if "Download" not in text or "Verify" not in text:
+        failures.append("templates/.github/workflows/release.go.yml.template: missing Download/Verify sections")
+    if "Skipped is not passed" not in text:
+        failures.append("templates/.github/workflows/release.go.yml.template: must state skipped is not passed")
+    return failures
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -3906,6 +3933,7 @@ CHECKS = [
     ("license default is proprietary and MIT ships as an option", check_license_default_is_proprietary),
     ("branch gate guidance ships in both tiers", check_branch_gate_guidance_ships_in_both_tiers),
     ("shipped gates cannot swallow a failure", check_shipped_gates_cannot_swallow_failures),
+    ("release template uses curated header and PR-based release notes", check_release_template_has_curated_header),
     ("this table matches the validator", check_agents_md_documents_every_check),
 ]
 
@@ -3938,3 +3966,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
