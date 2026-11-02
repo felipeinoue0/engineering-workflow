@@ -56,6 +56,7 @@
 - [How to develop](#how-to-develop)
 - [Troubleshooting](#troubleshooting)
 - [Tech stack](#tech-stack)
+- [Project board](#project-board)
 - [What is not proven](#what-is-not-proven)
 - [License](#license)
 
@@ -298,6 +299,11 @@ docker compose down -v      # also deletes any database/object-storage volumes
 | Backend | <stack> |
 | Frontend | <stack> |
 | Data | <database / cache / queue> |
+
+## Project board
+
+- **Board**: <github-project-url>
+- Track issues/PRs there; status should follow `issue → branch → PR → merge`.
 
 <!-- optional — delete if this project was not AI-assisted
 ## AI usage disclosure
