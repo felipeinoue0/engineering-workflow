@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   python:
+    name: CI (Python)
     runs-on: ubuntu-latest
     defaults:
       run:

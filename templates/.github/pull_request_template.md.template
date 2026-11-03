@@ -1,41 +1,47 @@
-## Description
-
-<Describe your changes in detail>
-
-## Type of Change
-
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] Documentation update
-- [ ] Refactoring (no functional changes)
-- [ ] CI/CD changes
-- [ ] Other (please describe)
-
-## Related Issues
+<!--
+Keep the sections below — they are read at the moment a claim is written, which
+is the only moment it can be checked. Delete this comment block before you open
+the PR.
+-->
 
 Closes #<issue-number>
 
-## Changes Made
+## What
 
-- <change 1>
-- <change 2>
-- <change 3>
+<!-- What changed, in one or two sentences, and which files or packages carry it. -->
 
-## Testing
+## Why
 
-- [ ] Unit tests pass (`<test-command>`)
-- [ ] Linting passes (`<lint-command>`)
-- [ ] Build succeeds (`<build-command>`)
-- [ ] Manual testing performed
-- [ ] If this PR is docs-only or touches nothing in the CI `paths:` filter, I verified locally — CI may not run at all, and a gated-out run is `skipped`, not `passed`
+<!-- The problem this solves. Link the issue's reasoning rather than restating it. -->
 
-## Checklist
+## Verification
 
-- [ ] My code follows the project's style guidelines
-- [ ] I have performed a self-review of my own code
-- [ ] I have commented my code, particularly in hard-to-understand areas
-- [ ] I have made corresponding changes to the documentation
-- [ ] My changes generate no new warnings
-- [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes
+<!--
+What actually ran, and what it proved. Be specific: a command and its exit
+status is evidence; "tests pass" is a claim.
+
+State the gate as it is, not more:
+
+- `<test-command>` / `<lint-command>` / `<build-command>` — list what ran.
+- A package printed as `[no test files]` was NOT exercised — say so.
+- CI runs on `dev` → `main` PRs only. A feature PR may trigger no run at all,
+  and a job gated out comes back `skipped`, not `passed`.
+- Workflows are not covered by CI. A workflow change is unverified until a run
+  executes the job that exercises it.
+- A skipped job, a run that never happened, or an empty test target is
+  **unverified**, not passed.
+-->
+
+- [ ] `<test-command>` — exit status:
+- [ ] `<lint-command>` — exit status:
+- [ ] `<build-command>` — exit status:
+- Untested packages/areas touched (from the `[no test files]` list):
+- Anything else that was run, and what it showed:
+
+## Notes
+
+<!--
+- Follow-ups deliberately left out of scope, and the issue that tracks them.
+- Known caveats a reviewer should not have rediscover.
+- Anything in the diff that looks wrong but is intentional, and why.
+-->

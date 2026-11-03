@@ -27,6 +27,10 @@ A gate is only worth having if it can fail.
   failure manufactures false confidence: it reads green and proves nothing. If a
   gate reports success without executing anything, treat it as **unverified**,
   not as passed — a skipped run is not a passed run.
+- **A package with no tests is not a covered package.** A runner that prints
+  `[no test files]` or `0 tests collected` for a package only compiled it. A
+  green run that lists such packages is green for the packages that ran; say
+  which ones did not.
 
 ### Prerequisites / Services
 

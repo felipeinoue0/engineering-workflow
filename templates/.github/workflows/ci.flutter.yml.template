@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   flutter:
+    name: CI (Flutter)
     runs-on: ubuntu-latest
     defaults:
       run:

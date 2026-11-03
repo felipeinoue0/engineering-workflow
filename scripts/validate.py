@@ -180,6 +180,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/LICENSE-MIT.template": ["<year>", "<copyright-holder>"],
     "templates/LICENSE-APACHE.template": ["<year>", "<copyright-holder>"],
     "templates/NOTICE.template": ["<project-name>", "<year>", "<copyright-holder>", "<dependency-name>", "<dependency-url>"],
+    "templates/CONTRIBUTING.md.template": ["<project-name>", "<github-repo-url>", "<test-command>"],
+    "templates/docs/wiki/Verifying-claims.md.template": ["<project-name>", "<github-repo-url>", "<claim>", "<issue-number>"],
 }
 
 # Templates that are intentionally project-agnostic. Listing them keeps the
@@ -3871,6 +3873,42 @@ def check_release_template_has_curated_header() -> list[str]:
         failures.append("templates/.github/workflows/release.go.yml.template: must state skipped is not passed")
     return failures
 
+
+def check_workflow_jobs_declare_a_name() -> list[str]:
+    failures: list[str] = []
+    for path in sorted(glob.glob(str(ROOT / "templates/.github/workflows/*.yml*"))):
+        rel = os.path.relpath(path, ROOT)
+        text = Path(path).read_text()
+        active = extract_active_yaml_block(text, "jobs:")
+        if not active.strip():
+            continue
+        # job keys at indent 2
+        for m in re.finditer(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", active):
+            job_id = m.group(1)
+            start = m.end()
+            # find next job key or end
+            m2 = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", active[start:])
+            end = start + m2.start() if m2 else len(active)
+            block = active[start:end]
+            # look for name: at job level (indent 4)
+            if not re.search(r"(?m)^    name:\s+", block):
+                failures.append(f"{rel}: job '{job_id}' has no explicit name — required status checks match job names")
+    return failures
+
+
+def check_contributing_ships() -> list[str]:
+    failures: list[str] = []
+    for rel in ["CONTRIBUTING.md", "templates/CONTRIBUTING.md.template"]:
+        if not (ROOT / rel).exists():
+            failures.append(f"{rel}: missing")
+    # README template should link to CONTRIBUTING
+    rel = "templates/README.md.template"
+    if (ROOT / rel).exists():
+        text = (ROOT / rel).read_text()
+        if "CONTRIBUTING" not in text:
+            failures.append(f"{rel}: should link to CONTRIBUTING")
+    return failures
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -3887,6 +3925,8 @@ CHECKS = [
     ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
     ("shipped workflows trigger by class: CI on release PRs, release on tags only", check_shipped_workflows_trigger_by_class),
     ("shipped workflows declare a permissions block", check_shipped_workflows_declare_permissions),
+    ("workflow jobs declare a name", check_workflow_jobs_declare_a_name),
+    ("CONTRIBUTING ships in both tiers", check_contributing_ships),
     (".opencode/.gitignore is not self-ignored", check_opencode_gitignore_not_self_ignored),
     ("dependabot targets dev, not the default branch", check_dependabot_targets_dev),
     ("no devcontainer artifacts ship", check_no_devcontainer_artifacts),

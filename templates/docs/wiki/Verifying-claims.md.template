@@ -1,0 +1,45 @@
+# Verifying the unproven claims
+
+Some claims in the release notes are **unproven**, because the machine that
+wrote the code had none of the hardware or environment they need. Each one is
+listed in the README's "What is not proven" section, and each one has an issue
+that says in prose what would settle it.
+
+This page is the missing half: the steps, the commands, and what to write down.
+
+## Before you start
+
+- Use a **release build**, not a local one — a build from source proves
+  something about your tree, not about what users download.
+- Record the **version** (`<project-name> --version`, or the About screen).
+  Without it a report cannot be matched to a build.
+- Note the **platform** and its version.
+- Have the **issue number** for the claim you are testing open; that is where
+  the result goes.
+
+## For each claim
+
+### <claim> — [#<issue-number>](<github-repo-url>/issues/<issue-number>)
+
+**You need:** <hardware / OS / account / second device>
+
+1. <step>
+2. <step>
+3. <expected result>
+
+**Record:** <what to write down — the exact output, a screenshot, both screens>
+
+---
+
+## What to report
+
+Paste on the issue:
+
+- the **version** and **platform**;
+- the **steps** you ran, verbatim;
+- **what happened** — the exact message, not a summary;
+- **"it worked"** if it worked. That turns an unproven claim into a proven one
+  and is worth as much as reporting a defect.
+
+A skipped step is not a verified step. If you could not complete the list, say
+which step you stopped at rather than reporting the claim as proven.
