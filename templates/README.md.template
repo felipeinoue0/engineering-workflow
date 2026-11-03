@@ -303,9 +303,21 @@ docker compose down -v      # also deletes any database/object-storage volumes
 ## Project board
 
 - **Board**: <github-project-url>
-- Track issues/PRs there; status should follow `issue → branch → PR → merge`.
+- Track issues/PRs there. **Issues are the source of truth; the board is a view of them.** Status should follow `issue → branch → PR → merge`.
 
 <!-- optional — delete if this project was not AI-assisted
+## Documentation
+
+| I want to… | Read |
+|---|---|
+| understand the workflow and agents | [AGENTS.md](AGENTS.md) |
+| run the project locally | [How to develop](#how-to-develop) |
+| report an issue or contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
+
+## Contributing
+
+Issues, ideas, questions and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). One feature per pull request. Say what ran and what did not, and do not describe a skipped check as a pass.
+
 ## AI usage disclosure
 
 This project was built with an AI coding agent

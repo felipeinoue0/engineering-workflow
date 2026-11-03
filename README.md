@@ -71,6 +71,10 @@ history is a defect.
 - Git configured
 - OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs). Upgrade it with `make opencode-upgrade` (the binary lives on the host and is mounted read-only into the dev sandbox, so it can only be upgraded there).
 
+## 🤝 Contributing
+
+Issues, ideas, and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues, propose changes, and send patches. The review bar is the same for human and agent-written code — say what was verified and what was not.
+
 ## 🧭 6-phase methodology
 
 The workflow follows a structured approach:
@@ -83,6 +87,14 @@ The workflow follows a structured approach:
 | **4. Improve** | Update the workflow in place with justified changes |
 | **5. Record** | Log improvements in the changelog |
 | **6. Validate** | Verify correctness and no secrets leaked |
+
+## 📚 Documentation
+
+| I want to… | Read |
+|---|---|
+| understand the full workflow and agent rules | [AGENTS.md](AGENTS.md) |
+| run the workflow methodology | [WORKFLOW_PROMPT.md](WORKFLOW_PROMPT.md) |
+| report an issue or contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## 📦 Templates available
 

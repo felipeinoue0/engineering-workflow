@@ -46,10 +46,14 @@ engineering-workflow/
 ├── opencode.json             # Working OpenCode config with model assignments
 ├── WORKFLOW_PROMPT.md        # Core 6-phase methodology
 ├── README.md                 # Usage documentation
+├── CONTRIBUTING.md           # Issue / PR / "help without writing code" rules
 ├── ROADMAP.md                # Milestone tracking
 ├── Makefile                  # `make check` / `dev` / `clean`
 ├── scripts/
-│   └── validate.py           # Template-library validation (stdlib only)
+│   ├── validate.py           # Template-library validation (stdlib only)
+│   └── release-notes.sh      # PR-based release notes (squash merges hide commits)
+├── docs/
+│   └── wiki/                 # Wiki source — synced by hand to the GitHub wiki
 ├── .opencode/                # Reference agent definitions and instructions
 │   ├── agents/
 │   │   ├── build.md          # Build agent definition
@@ -81,7 +85,9 @@ engineering-workflow/
 │   ├── mise.toml.template    # toolchain pins (host + dev image)
 │   ├── .dockerignore.template
 │   ├── .gitattributes.template # pins LF so bind-mounted scripts parse in the Linux container
-│   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc), dev-up.py + dev-up.ps1 (native Windows), PATH installers (add_to_path.sh, add_to_path.ps1)
+│   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc), dev-up.py + dev-up.ps1 (native Windows), PATH installers (add_to_path.sh, add_to_path.ps1), release-notes.sh
+│   ├── docs/wiki/            # wiki sources (Home, _Sidebar, Verifying-claims)
+│   ├── CONTRIBUTING.md.template
 │   ├── .gitignore.template
 │   ├── dependabot.yml.template
 │   ├── LICENSE.template      # proprietary (all rights reserved) — the project's own license
@@ -152,6 +158,8 @@ Runs `scripts/validate.py`, which asserts:
 | documented archetypes match shipped files | The `archetypes (...)` list in `README.md` and `AGENTS.md`, and the archetype entries in `GENERIC_TEMPLATES`, name exactly the files under `templates/archetypes/` — the docs had drifted to three names, one of which never existed, while eight files shipped, and nothing compared the list to the directory |
 | shipped workflows trigger by class: CI on release PRs, release on tags only | `ci*.yml*` templates trigger on `pull_request:` targeting `main` plus `workflow_dispatch:`, and never on `push:` — a push trigger runs CI on every feature branch of every project that copies the template, contradicting the release-only model, and the run is real so nothing reads as broken. `release*.yml*` templates are the one exception: they trigger on `push:` scoped to `tags: ['v*']` and must never carry a `branches:` filter, because that is what publishes the binaries |
 | shipped workflows declare a permissions block | Every shipped workflow carries a top-level `permissions:` — without one it inherits the repository's default token, broader than any job here needs, and GitHub does not require the declaration so nothing fails when it is dropped |
+| workflow jobs declare a name | Every job in shipped workflows has an explicit `name:` — GitHub status checks match job names (not job ids), so a required check like `CI (Go)` blocks forever if the job is only named `go` |
+| CONTRIBUTING ships in both tiers | `CONTRIBUTING.md` and `templates/CONTRIBUTING.md.template` exist and the template README links to it — the "send code" and "help without writing code" rules are shipped to every project |
 | env files are gitignored in both tiers | `.gitignore` and `templates/.gitignore.template` ignore `.env`, `.env.*`, and `.envrc`, and re-include `!.env.example` — a committed secrets file stays in history after deletion, and a missing re-include silently stops tracking the placeholder a project copies |
 | instruction pairs are derived and complete | `INSTRUCTION_PAIRS` is discovered from disk (every `.opencode/instructions/*.md` and `.opencode/skills/*/SKILL.md`), so a new file is covered by the parity checks the moment it exists, and an orphaned template with no reference is reported — a hand-maintained map silently skips new files |
 | no build artifacts are tracked | `git ls-files` carries no build-artifact path (`__pycache__`, `node_modules`, `.pytest_cache`, `.venv`, `dist`, `.egg-info`, …) or bytecode suffix (`.pyc`, `.pyo`) — this repo tracked `scripts/__pycache__` once (#34), and `git add -f` defeats the ignore rule, so the tracked list is the only thing that settles it. Reports `skip` if `git` is unavailable |
@@ -319,6 +327,7 @@ can set them for you. Verify them once after a transfer.
 ### Project board
 
 - Use GitHub Projects (classic or Projects v2) to visualize work across the board (Backlog → Todo → In Progress → Review → Done).
+- **Issues are the source of truth; the board is a view of them.**
 - Link issues and PRs to the project board; keep cards moving with the workflow steps above.
 - Use board fields/statuses to reflect `issue → branch → PR → merge` state rather than duplicating it in comments.
 - For automation, prefer built-in workflows or `gh project` commands — document any project-specific board in `PROJECT_CONTEXT.md`.
@@ -389,3 +398,8 @@ feature-branch push. Two things can make a run verify nothing:
 run that never happened, is not coverage. Do not describe a change as "CI
 passed" unless a run actually executed the job that covers it; if it did not,
 say the change is unverified and test it locally.
+
+The same rule applies locally: a test runner reporting `[no test files]` — or
+`0 tests collected` — for a package is **not** a pass for that package. It was
+compiled, not exercised. Say which packages ran nothing rather than describing
+the suite as green.

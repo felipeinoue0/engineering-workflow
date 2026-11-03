@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   rust:
+    name: CI (Rust)
     runs-on: ubuntu-latest
     defaults:
       run:
