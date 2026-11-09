@@ -1646,14 +1646,16 @@ def check_plan_first_rule_reaches_writing_agents() -> list[str]:
 
 
 def check_release_merge_preserves_dev() -> list[str]:
-    """A release merge must never delete `dev`, its own head branch.
+    """A release merge must neither delete `dev` nor push to it.
 
     `gh pr merge --delete-branch` on a release PR deletes the integration branch
     from the remote — breaking anything that targets it (Dependabot with
     `target-branch: dev`, any automation that fetches `origin/dev`, every future
-    PR's base). A squash merge also leaves `dev` and `main` diverged, so the next
-    release PR would re-list every file unless `main` is merged back first. The
-    guidance is only useful if it ships in the template too.
+    PR's base). And a squash merge leaves `dev` and `main` diverged, which is
+    what used to justify a `main` → `dev` back-merge: a direct push that
+    bypasses branch protection. The release now merges with a merge commit, so
+    `dev` is an ancestor and there is nothing to bring back. A direct push to
+    `dev` in the instructions is the defect this check exists to catch.
     """
     failures: list[str] = []
     for rel in (
@@ -1670,8 +1672,21 @@ def check_release_merge_preserves_dev() -> list[str]:
                 f"{rel}: no warning against `--delete-branch` on a release merge — "
                 f"the habit deletes the integration branch"
             )
-        if "git merge origin/main" not in text:
-            failures.append(f"{rel}: no step merging main back into dev after the release")
+        if "gh pr merge <pr-number> --merge" not in text:
+            failures.append(
+                f"{rel}: the release merge is not a merge commit — a squash leaves "
+                f"`dev` and `main` diverged and invites the back-merge bypass"
+            )
+        if "git push origin dev" in text:
+            failures.append(
+                f"{rel}: instructs a direct push to `dev` — that bypasses branch "
+                f"protection, and a step that needs a bypass is a bug in the step"
+            )
+        if "No back-merge" not in text:
+            failures.append(
+                f"{rel}: no statement that a back-merge is unnecessary — without it, "
+                f"the reader reintroduces the push"
+            )
         if "git ls-remote --heads origin dev" not in text:
             failures.append(f"{rel}: no check that the dev branch survived the release")
     return failures
@@ -4559,7 +4574,7 @@ CHECKS = [
     ("documented models are assigned", check_documented_models_are_assigned),
     ("reference and template agree on models", check_reference_and_template_agree_on_models),
     ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),
-    ("release merge never deletes the integration branch", check_release_merge_preserves_dev),
+    ("release merges never delete or bypass the integration branch", check_release_merge_preserves_dev),
     ("CI verification claims document that skipped is not passed", check_ci_claims_document_skipped),
     ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
     ("instruction pairs are derived and complete", check_instruction_pairs_are_complete),
