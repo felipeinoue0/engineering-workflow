@@ -127,7 +127,20 @@ ifeq ($(GOOS),windows)
 GUI_LDFLAGS += -H windowsgui
 endif
 
-.PHONY: release release-all release-bin release-gui-bin build-cli build-gui package-platform gui-icon checksums
+# --- Release verification ----------------------------------------------------
+# Every archive is inspected after it is written: one top-level folder named
+# after it, the binaries and files the project promises, no unsafe or
+# arch-suffixed member, the subsystem and resources of each Windows exe, and the
+# build provenance. `winres` does it because it already reads PE files.
+#
+# PROVENANCE_COMMIT is the commit the release claims to build from. The release
+# workflows set it to the tagged commit; a local build leaves it empty and the
+# revision check is skipped (the other checks always run). VERIFY_FILES lists
+# the non-binary files every archive must carry.
+PROVENANCE_COMMIT ?=
+VERIFY_FILES ?= README.md,LICENSE
+
+.PHONY: release release-all release-bin release-gui-bin build-cli build-gui package-platform verify-release gui-icon checksums
 
 release: release-all checksums ## Build an archive for every platform, then the checksums
 
@@ -137,14 +150,15 @@ release-all:
 	done
 
 # CLI only: the default archive, and what the release workflow calls for a
-# project that ships no window.
-release-bin: build-cli package-platform ## Build and package the CLI for one platform (GOOS/GOARCH)
+# project that ships no window. `verify-release` runs last, so an archive the
+# tool rejects never reaches a release.
+release-bin: build-cli package-platform verify-release ## Build, package and verify the CLI for one platform (GOOS/GOARCH)
 
 # CLI + Fyne window in one archive. Needs CGO, so it runs on a runner of the
-# target OS. `GUI=1` reaches package-platform through the target-specific
-# variable below.
+# target OS. `GUI=1` reaches package-platform and verify-release through the
+# target-specific variable below.
 release-gui-bin: GUI = 1
-release-gui-bin: build-cli build-gui package-platform ## Build and package the CLI + GUI for one platform (GOOS/GOARCH)
+release-gui-bin: build-cli build-gui package-platform verify-release ## Build, package and verify the CLI + GUI for one platform (GOOS/GOARCH)
 
 # One stage per invocation: wiping it here keeps a folder from another version
 # out of the archive, and keeps an old binary out of a failed build.
@@ -300,6 +314,21 @@ package-platform:
 	  exit 1; \
 	fi; \
 	echo "packaged $$archive"
+
+# Check every archive the run produced. An empty build/dist fails: a verifier
+# that inspected nothing must not report success.
+verify-release: ## Check every archive in build/dist: layout, names, PE and provenance
+	@set -eu; \
+	if [ ! -f "$(WINRES)/main.go" ]; then \
+	  echo "ERROR: $(WINRES) is missing -- the release cannot be verified; copy templates/go/internal/tools/winres there" >&2; exit 1; \
+	fi; \
+	GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	  go run "./$(WINRES)" -verify-archives "$(DIST_DIR)" \
+	    -app "$(APP_NAME)" \
+	    $(if $(APP_NAME_SHORT),-short "$(APP_NAME_SHORT)",) \
+	    $(if $(GUI),-gui,) \
+	    $(if $(PROVENANCE_COMMIT),-commit "$(PROVENANCE_COMMIT)",) \
+	    -files "$(VERIFY_FILES)"
 
 checksums: ## Write checksums.txt next to the built archives
 	@cd $(DIST_DIR) && \

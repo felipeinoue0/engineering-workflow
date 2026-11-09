@@ -54,6 +54,11 @@ A CLI ships a binary, so it also ships a release pipeline:
   the release workflow calls once per matrix entry.
 - `checksums.txt` is written next to the archives, so a user can verify a
   download.
+- Every archive is inspected by `winres -verify-archives` as the last step of
+  `release-bin`/`release-gui-bin`: layout, names, unsafe members, the PE inside
+  each Windows archive, and — when `PROVENANCE_COMMIT` is set, as both release
+  workflows do — the revision and `vcs.modified=false`. The tool is required;
+  `ICON=` only skips the resources, not the verification.
 - `templates/.github/workflows/release.go.yml.template` publishes the archives
   to a GitHub Release when a `v*` tag is pushed. Use `<component-directory>` =
   `.` for a single-component CLI. A project with a window copies

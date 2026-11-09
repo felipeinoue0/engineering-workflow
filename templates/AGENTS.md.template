@@ -191,6 +191,13 @@ only thing worth building from.
   or whose jobs were all gated out, publishes nothing — the tag looks released
   and the download is missing. Check that the archives and `checksums.txt` are
   actually attached.
+- **Every archive is inspected before it can be published**: `verify-release`
+  runs last in `release-bin`/`release-gui-bin` and reads the finished
+  `.tar.gz`/`.zip` — one folder named after the archive, the binaries and files
+  the project promises, no unsafe or arch-suffixed member, each Windows exe's
+  subsystem/resources/machine. The release workflows pass the tagged commit as
+  `PROVENANCE_COMMIT`, so a binary built from another revision or a modified
+  tree fails instead of shipping.
 - A project that ships no binary skips this whole section.
 
 ### Screenshots (for the README)

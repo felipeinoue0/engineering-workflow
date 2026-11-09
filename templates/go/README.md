@@ -9,7 +9,7 @@ cp -r templates/go/internal internal/
 
 | Directory | Purpose |
 |---|---|
-| `internal/tools/winres` | Writes the Windows `.syso` (icon, DPI manifest, version block) and verifies a built PE. Called by `templates/components/makefile.component-go`'s `build-cli`/`build-gui`. |
+| `internal/tools/winres` | Writes the Windows `.syso` (icon, DPI manifest, version block), verifies a built PE, and verifies the finished release archives (layout, names, PE, provenance). Called by `templates/components/makefile.component-go`'s build and `verify-release` targets. |
 | `internal/tools/icns` | Writes a macOS `.icns` from the same PNG — no `iconutil`, so it runs on any host. Called by `build-gui` for a darwin target. |
 | `cmd/app-gui` | The Fyne window entrypoint. Copy it to `cmd/<name>-gui` and rename `main.go.template` to `main.go`. |
 

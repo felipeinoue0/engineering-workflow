@@ -43,3 +43,27 @@ Copy this directory to `internal/tools/winres` in the project. It is a single
 Run its tests with `go test ./internal/tools/winres` — they build a synthetic
 icon and assert the COFF object, the resource tree, the manifest and the version
 block without needing Windows.
+
+## Verify a release directory
+
+```bash
+go run ./internal/tools/winres -verify-archives build/dist \
+  -app mytool -short mt -gui -commit "$(git rev-parse HEAD)"
+```
+
+This reads every `.tar.gz`/`.zip` in the directory and fails on:
+
+- an empty directory (a check that inspected nothing is not a pass);
+- a missing, extra or misnamed top-level folder;
+- a missing binary or file (`-app`, `-short`, `-gui`, `-files`);
+- an absolute path, a `..` member or a Windows drive prefix;
+- an arch-suffixed binary such as `mytool_linux_amd64`, which the documented
+  `mytool` command would never find;
+- for a Windows archive: a wrong machine, a console window binary, or a missing
+  icon/manifest/version in the window;
+- with `-commit`: a binary whose `vcs.revision` differs, or one built from a
+  modified tree.
+
+`release-bin`/`release-gui-bin` end by calling it (`make verify-release`), and
+the release workflows pass the tagged commit, so a release that fails this is
+never uploaded.

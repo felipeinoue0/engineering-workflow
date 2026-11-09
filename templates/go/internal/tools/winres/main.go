@@ -16,12 +16,20 @@
 //
 // The tool depends on the standard library only and on no module path, so the
 // directory copies into a project unchanged.
+//
+// It also verifies a release directory: `-verify-archives` reads every
+// .tar.gz/.zip, checks the one-folder layout, the names the project promises,
+// the PE inside each Windows archive, and the build provenance recorded by
+// `debug/buildinfo`. That check lives here because this package already reads
+// PE files; a separate tool would duplicate the reader or import this module's
+// path.
 package main
 
 import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -36,7 +44,35 @@ func main() {
 	verify := flag.String("verify", "", "check a built GUI executable instead of writing one")
 	verifyConsole := flag.String("verify-console", "", "check a built console executable instead of writing one")
 	requireResources := flag.Bool("require-resources", false, "with -verify-console, also require the icon, manifest and version resources")
+	verifyArchivesDir := flag.String("verify-archives", "", "check every release archive in this directory instead of writing one")
+	app := flag.String("app", "", "binary name the archives must carry (with -verify-archives)")
+	short := flag.String("short", "", "optional alias the archives must carry (with -verify-archives)")
+	requireGUI := flag.Bool("gui", false, "require <app>-gui in every archive (with -verify-archives)")
+	commit := flag.String("commit", "", "require this vcs.revision in every binary (with -verify-archives; empty skips)")
+	files := flag.String("files", "README.md,LICENSE", "comma-separated files every archive must carry (with -verify-archives)")
 	flag.Parse()
+
+	if *verifyArchivesDir != "" {
+		if *app == "" {
+			fmt.Fprintln(os.Stderr, "winres: -app is required with -verify-archives")
+			os.Exit(2)
+		}
+
+		options := archiveOptions{
+			App:    *app,
+			Short:  *short,
+			GUI:    *requireGUI,
+			Commit: *commit,
+			Files:  splitList(*files),
+		}
+
+		if err := verifyArchives(*verifyArchivesDir, options); err != nil {
+			fmt.Fprintln(os.Stderr, "winres:", err)
+			os.Exit(1)
+		}
+
+		return
+	}
 
 	if *verify != "" {
 		if err := run(*verify, true, true); err != nil {
@@ -143,4 +179,17 @@ func machineFor(arch string) (uint16, error) {
 	default:
 		return 0, fmt.Errorf("unsupported architecture %q", arch)
 	}
+}
+
+// splitList turns a comma-separated flag value into a trimmed list.
+func splitList(value string) []string {
+	var items []string
+
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+
+	return items
 }

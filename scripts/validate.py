@@ -3664,6 +3664,106 @@ def check_gui_binary_ships() -> list[str]:
     return failures
 
 
+def check_release_archives_are_verified() -> list[str]:
+    """Every archive must be inspected before it can be published.
+
+    The build checks the archive it just wrote, but nothing else looks at the
+    artifact: a zip that lost a binary, a macOS build inside the Windows
+    archive, a `..` member or a binary from an uncommitted tree all reach the
+    release upload. `verify-release` reads the finished archives and fails the
+    build, and the workflows hand it the commit the release claims.
+    """
+    failures: list[str] = []
+
+    tool = ROOT / "templates/go/internal/tools/winres"
+    if not (tool / "archive.go").exists():
+        failures.append(
+            "templates/go/internal/tools/winres/archive.go: missing — nothing reads the "
+            "archives a release is about to publish"
+        )
+    else:
+        text = (tool / "archive.go").read_text()
+        if '"debug/buildinfo"' not in text:
+            failures.append(
+                "templates/go/internal/tools/winres/archive.go: no `debug/buildinfo` — the "
+                "provenance check would need a `go` subprocess and would not run on a binary "
+                "for another OS"
+            )
+        if "unsafeMember" not in text:
+            failures.append(
+                "templates/go/internal/tools/winres/archive.go: no unsafe-member check — an "
+                "archive with `..` or an absolute path would be published"
+            )
+    if not (tool / "archive_test.go").exists():
+        failures.append(
+            "templates/go/internal/tools/winres/archive_test.go: missing — the archive rules "
+            "would ship unexercised"
+        )
+    main = tool / "main.go"
+    if main.exists() and "-verify-archives" not in main.read_text():
+        failures.append(
+            "templates/go/internal/tools/winres/main.go: no `-verify-archives` mode — the "
+            "fragment has no way to run the check"
+        )
+
+    fragment = ROOT / "templates/components/makefile.component-go"
+    if not fragment.exists():
+        failures.append("templates/components/makefile.component-go: missing")
+    else:
+        text = fragment.read_text()
+        recipe = makefile_recipe(text, "verify-release")
+        if recipe is None:
+            failures.append(
+                "templates/components/makefile.component-go: no `verify-release` target"
+            )
+        else:
+            for token, why in (
+                ("-verify-archives", "the archive check"),
+                ("-app", "the binary name every archive must carry"),
+                ("PROVENANCE_COMMIT", "the commit the release claims"),
+                ("exit 1", "a failure when the verifier is missing"),
+            ):
+                if token not in recipe:
+                    failures.append(
+                        f"templates/components/makefile.component-go: `verify-release` has no "
+                        f"{why}"
+                    )
+        for target in ("release-bin", "release-gui-bin"):
+            lines = [line for line in text.splitlines() if line.startswith(target + ":")]
+            if not any("verify-release" in line for line in lines):
+                failures.append(
+                    f"templates/components/makefile.component-go: `{target}` does not run "
+                    f"`verify-release` — an unverified archive would ship"
+                )
+        for token in ("PROVENANCE_COMMIT ?=", "VERIFY_FILES ?="):
+            if token not in text:
+                failures.append(
+                    f"templates/components/makefile.component-go: missing `{token}` — the "
+                    f"inputs the verification needs are not exposed"
+                )
+
+    for rel in (
+        "templates/.github/workflows/release.go.yml.template",
+        "templates/.github/workflows/release.go-gui.yml.template",
+    ):
+        path = ROOT / rel
+        if not path.exists():
+            continue
+        text = path.read_text()
+        if "PROVENANCE_COMMIT" not in text:
+            failures.append(
+                f"{rel}: does not pass `PROVENANCE_COMMIT` — the provenance check never runs "
+                f"in the release that publishes"
+            )
+        if 'commit=$(git rev-list -n 1 "${tag}")' not in text:
+            failures.append(
+                f"{rel}: the guard does not output the tagged commit — the build has no "
+                f"revision to verify against"
+            )
+
+    return failures
+
+
 def check_readme_points_at_releases() -> list[str]:
     """The README template must link to the releases page where the binaries live.
 
@@ -4427,6 +4527,7 @@ CHECKS = [
     ("Windows resources ship for every Go binary", check_windows_resources_ship),
     ("GUI binary ships with its platform packaging", check_gui_binary_ships),
     ("GUI release workflow builds each platform on a runner that can", check_gui_release_workflow_matrix),
+    ("release archives are verified before publishing", check_release_archives_are_verified),
     ("README points readers to Releases", check_readme_points_at_releases),
     ("branch gate enforces the documented branch model", check_branch_gate_enforces_documented_branch_model),
     ("Apache license template is complete", check_apache_license_template_is_complete),

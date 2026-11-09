@@ -44,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
+      commit: ${{ steps.resolve.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,6 +79,7 @@ jobs:
           fi
 
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-list -n 1 "${tag}")" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.platform }}
@@ -152,6 +154,9 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           VERSION: ${{ needs.guard.outputs.tag }}
+          # Every binary must report this revision and vcs.modified=false;
+          # `verify-release` fails the build otherwise.
+          PROVENANCE_COMMIT: ${{ needs.guard.outputs.commit }}
         run: make release-gui-bin
 
       - name: Build the CLI-only archive
@@ -160,6 +165,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           VERSION: ${{ needs.guard.outputs.tag }}
+          PROVENANCE_COMMIT: ${{ needs.guard.outputs.commit }}
         run: make release-bin
 
       - name: Upload the archive
