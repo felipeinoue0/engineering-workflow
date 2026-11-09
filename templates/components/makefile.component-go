@@ -109,7 +109,25 @@ DIST_DIR ?= $(BUILD_DIR)/dist
 GOOS ?= $(shell go env GOOS 2>/dev/null || echo linux)
 GOARCH ?= $(shell go env GOARCH 2>/dev/null || echo amd64)
 
-.PHONY: release release-bin checksums
+# --- The Fyne window (optional) ---------------------------------------------
+# A window is a second binary, not a flag on the first: on Windows the GUI exe
+# is linked with -H windowsgui so double-clicking opens the window and no
+# console -- and that same flag would take the terminal away from the CLI. The
+# archive carries both. Leave GUI_PACKAGE empty to ship the CLI alone.
+#
+# The GUI package embeds `icon.png` with //go:embed, and `build-gui` copies the
+# one icon source there, so the tree keeps a single PNG. A GUI build therefore
+# requires ICON; there is no iconless window.
+GUI_NAME ?= $(APP_NAME)-gui
+GUI_PACKAGE ?= ./cmd/$(GUI_NAME)
+GUI_TAGS ?= fyne
+ICNS_TOOL ?= internal/tools/icns
+GUI_LDFLAGS = -X $(VERSION_PKG)=$(VERSION)
+ifeq ($(GOOS),windows)
+GUI_LDFLAGS += -H windowsgui
+endif
+
+.PHONY: release release-all release-bin release-gui-bin build-cli build-gui package-platform gui-icon checksums
 
 release: release-all checksums ## Build an archive for every platform, then the checksums
 
@@ -118,7 +136,19 @@ release-all:
 	  $(MAKE) release-bin GOOS=$${p%/*} GOARCH=$${p#*/} || exit 1; \
 	done
 
-release-bin: ## Build and package the binary for one platform (GOOS/GOARCH)
+# CLI only: the default archive, and what the release workflow calls for a
+# project that ships no window.
+release-bin: build-cli package-platform ## Build and package the CLI for one platform (GOOS/GOARCH)
+
+# CLI + Fyne window in one archive. Needs CGO, so it runs on a runner of the
+# target OS. `GUI=1` reaches package-platform through the target-specific
+# variable below.
+release-gui-bin: GUI = 1
+release-gui-bin: build-cli build-gui package-platform ## Build and package the CLI + GUI for one platform (GOOS/GOARCH)
+
+# One stage per invocation: wiping it here keeps a folder from another version
+# out of the archive, and keeps an old binary out of a failed build.
+build-cli:
 	@set -eu; \
 	os="$(GOOS)"; arch="$(GOARCH)"; \
 	ext=""; [ "$$os" = "windows" ] && ext=".exe"; \
@@ -150,6 +180,101 @@ release-bin: ## Build and package the binary for one platform (GOOS/GOARCH)
 	if [ -n "$$syso" ]; then \
 	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
 	    go run "./$(WINRES)" -require-resources -verify-console "$$stage/$(APP_NAME)$$ext"; \
+	fi
+
+# The window, and the platform files that make a download look like an
+# application: a .desktop entry on Linux, an .icns and a .app bundle on macOS,
+# and the GUI-subsystem .syso on Windows.
+build-gui:
+	@set -eu; \
+	if [ -z "$(GUI_PACKAGE)" ]; then \
+	  echo "ERROR: GUI_PACKAGE is empty -- release-gui-bin has nothing to build" >&2; exit 1; \
+	fi; \
+	if [ -z "$(ICON)" ]; then \
+	  echo "ERROR: the GUI embeds $(ICON) -- set ICON to a PNG, there is no iconless window" >&2; exit 1; \
+	fi; \
+	if [ ! -f "$(ICON)" ]; then \
+	  echo "ERROR: $(ICON) is missing -- add it, or drop release-gui-bin" >&2; exit 1; \
+	fi; \
+	os="$(GOOS)"; arch="$(GOARCH)"; \
+	ext=""; [ "$$os" = "windows" ] && ext=".exe"; \
+	folder="$(APP_NAME)_$(VERSION)_$${os}_$${arch}"; \
+	stage_root="$(abspath $(BUILD_DIR)/stage)"; \
+	stage="$$stage_root/$$folder"; \
+	mkdir -p "$$stage" "$(BUILD_DIR)/icons"; \
+	cp "$(ICON)" "$(GUI_PACKAGE)/icon.png"; \
+	echo "building $(GUI_NAME) $(VERSION) for $${os}/$${arch}"; \
+	syso=""; \
+	if [ "$$os" = "windows" ]; then \
+	  if [ ! -f "$(WINRES)/main.go" ]; then \
+	    echo "ERROR: $(WINRES) is missing -- copy templates/go/internal/tools/winres there" >&2; exit 1; \
+	  fi; \
+	  syso="$(GUI_PACKAGE)/rsrc_windows_$${arch}.syso"; \
+	  trap 'rm -f "$$syso"' EXIT; \
+	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	    go run "./$(WINRES)" -icon "$(ICON)" -out "$$syso" -arch "$$arch" \
+	      -name "$(GUI_NAME)" -description "$(DESCRIPTION)" -company "$(COMPANY)" \
+	      -app-id "$(APP_ID).gui" -version "$(VERSION)"; \
+	fi; \
+	CGO_ENABLED=1 GOOS="$$os" GOARCH="$$arch" go build -trimpath -tags "$(GUI_TAGS)" \
+	  -ldflags "$(GUI_LDFLAGS)" -o "$$stage/$(GUI_NAME)$$ext" $(GUI_PACKAGE); \
+	if [ -n "$$syso" ]; then \
+	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	    go run "./$(WINRES)" -verify "$$stage/$(GUI_NAME)$$ext"; \
+	fi; \
+	if [ "$$os" = "linux" ]; then \
+	  cp "$(ICON)" "$$stage/$(APP_NAME).png"; \
+	  { \
+	    echo '[Desktop Entry]'; \
+	    echo 'Type=Application'; \
+	    echo 'Name=$(PRODUCT_NAME)'; \
+	    echo 'Comment=$(DESCRIPTION)'; \
+	    echo 'Exec=$(GUI_NAME)'; \
+	    echo 'Icon=$(APP_NAME)'; \
+	    echo 'Terminal=false'; \
+	    echo 'Categories=Utility;'; \
+	  } > "$$stage/$(APP_NAME).desktop"; \
+	fi; \
+	if [ "$$os" = "darwin" ]; then \
+	  if [ ! -f "$(ICNS_TOOL)/main.go" ]; then \
+	    echo "ERROR: $(ICNS_TOOL) is missing -- copy templates/go/internal/tools/icns there" >&2; exit 1; \
+	  fi; \
+	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	    go run "./$(ICNS_TOOL)" -icon "$(ICON)" -out "$(BUILD_DIR)/icons/icon.icns"; \
+	  app="$$stage/$(GUI_NAME).app"; \
+	  rm -rf "$$app"; mkdir -p "$$app/Contents/MacOS" "$$app/Contents/Resources"; \
+	  cp "$$stage/$(GUI_NAME)" "$$app/Contents/MacOS/$(GUI_NAME)"; \
+	  chmod +x "$$app/Contents/MacOS/$(GUI_NAME)"; \
+	  cp "$(BUILD_DIR)/icons/icon.icns" "$$app/Contents/Resources/icon.icns"; \
+	  { \
+	    echo '<?xml version="1.0" encoding="UTF-8"?>'; \
+	    echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'; \
+	    echo '<plist version="1.0"><dict>'; \
+	    echo '  <key>CFBundleExecutable</key><string>$(GUI_NAME)</string>'; \
+	    echo '  <key>CFBundleIconFile</key><string>icon.icns</string>'; \
+	    echo '  <key>CFBundleIdentifier</key><string>$(APP_ID)</string>'; \
+	    echo '  <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>'; \
+	    echo '  <key>CFBundlePackageType</key><string>APPL</string>'; \
+	    echo '  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>'; \
+	    echo '  <key>NSHighResolutionCapable</key><true/>'; \
+	    echo '</dict></plist>'; \
+	  } > "$$app/Contents/Info.plist"; \
+	fi
+
+# Package whatever build-cli/build-gui staged. A required binary that is absent
+# is a failure here, not a smaller archive.
+package-platform:
+	@set -eu; \
+	os="$(GOOS)"; arch="$(GOARCH)"; \
+	ext=""; [ "$$os" = "windows" ] && ext=".exe"; \
+	folder="$(APP_NAME)_$(VERSION)_$${os}_$${arch}"; \
+	stage_root="$(abspath $(BUILD_DIR)/stage)"; \
+	stage="$$stage_root/$$folder"; \
+	if [ ! -f "$$stage/$(APP_NAME)$$ext" ]; then \
+	  echo "ERROR: $$stage/$(APP_NAME)$$ext is missing -- build-cli did not produce it" >&2; exit 1; \
+	fi; \
+	if [ "$(GUI)" = "1" ] && [ ! -f "$$stage/$(GUI_NAME)$$ext" ]; then \
+	  echo "ERROR: $$stage/$(GUI_NAME)$$ext is missing -- build-gui did not produce it" >&2; exit 1; \
 	fi; \
 	for f in $(RELEASE_FILES); do \
 	  if [ -f "$$f" ]; then cp "$$f" "$$stage/"; \

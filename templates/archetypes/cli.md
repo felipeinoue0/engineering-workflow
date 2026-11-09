@@ -44,6 +44,12 @@ A CLI ships a binary, so it also ships a release pipeline:
   `templates/go/internal/tools/winres` to `internal/tools/winres`;
   `release-bin` writes the `.syso`, builds with it, verifies the finished
   `.exe`, and removes it. `ICON=` (empty) opts out.
+- A project with a window ships **two** binaries: `release-gui-bin` builds the
+  CLI and the Fyne app from `cmd/<app>-gui` (copy
+  `templates/go/cmd/app-gui`) into one archive. The window is linked with CGO
+  and, on Windows, `-H windowsgui`, which is why it cannot be the CLI binary.
+  Its archive also carries a `.desktop` entry (Linux) and an `.icns` + `.app`
+  (macOS, via `templates/go/internal/tools/icns`, no `iconutil`).
 - `make release-bin GOOS=… GOARCH=…` builds and packages one platform — what
   the release workflow calls once per matrix entry.
 - `checksums.txt` is written next to the archives, so a user can verify a

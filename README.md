@@ -145,6 +145,8 @@ The workflow follows a structured approach:
 | `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
 | `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline; each archive extracts into one folder named after it) |
 | `go/internal/tools/winres/` | Windows resource generator and PE verifier (standard library only): icon, DPI-aware manifest and version block for every Go binary, generated on any host — called by the Go fragment's `release-bin` |
+| `go/internal/tools/icns/` | macOS `.icns` writer (standard library only) — no `iconutil`, so a darwin archive is produced on any host |
+| `go/cmd/app-gui/` | Fyne window entrypoint template: separate binary, embedded icon, `--version`/`--help` answered before a window opens |
 | `assets/logo.png` | The single icon source; Windows resources are generated from it, so no committed `.ico` can drift |
 | `LICENSE.template` | Proprietary license by default — copy it to the project root and set the README's license name to match |
 | `LICENSE-MIT.template` | MIT license text, for projects that choose to open-source under MIT |

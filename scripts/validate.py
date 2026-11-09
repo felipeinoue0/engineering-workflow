@@ -181,6 +181,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/LICENSE-APACHE.template": ["<year>", "<copyright-holder>"],
     "templates/NOTICE.template": ["<project-name>", "<year>", "<copyright-holder>", "<dependency-name>", "<dependency-url>"],
     "templates/CONTRIBUTING.md.template": ["<project-name>", "<github-repo-url>", "<test-command>"],
+    "templates/go/cmd/app-gui/main.go.template": ["<app-name>"],
     "templates/docs/wiki/Verifying-claims.md.template": ["<project-name>", "<github-repo-url>", "<claim>", "<issue-number>"],
 }
 
@@ -3336,10 +3337,23 @@ def check_go_component_archives_one_folder() -> list[str]:
         return ["templates/components/makefile.component-go: missing"]
 
     text = path.read_text()
-    recipe = makefile_recipe(text, "release-bin")
-    if recipe is None:
+    # The work is split across the build and packaging targets, so the
+    # assertions below read them together: `release-bin`/`release-gui-bin` name
+    # the prerequisites, `build-cli`/`build-gui` stage, `package-platform`
+    # archives.
+    recipe = "\n".join(
+        recipe
+        for recipe in (
+            makefile_recipe(text, "release-bin"),
+            makefile_recipe(text, "build-cli"),
+            makefile_recipe(text, "build-gui"),
+            makefile_recipe(text, "package-platform"),
+        )
+        if recipe
+    )
+    if not recipe:
         return [
-            "templates/components/makefile.component-go: `release-bin` has no recipe — "
+            "templates/components/makefile.component-go: no release recipe — "
             "nothing is packaged, so there is no archive to check"
         ]
 
@@ -3513,10 +3527,18 @@ def check_windows_resources_ship() -> list[str]:
         failures.append("templates/components/makefile.component-go: missing")
     else:
         text = fragment.read_text()
-        recipe = makefile_recipe(text, "release-bin")
-        if recipe is None:
+        recipe = "\n".join(
+            part
+            for part in (
+                makefile_recipe(text, "build-cli"),
+                makefile_recipe(text, "build-gui"),
+                makefile_recipe(text, "package-platform"),
+            )
+            if part
+        )
+        if not recipe:
             failures.append(
-                "templates/components/makefile.component-go: `release-bin` has no recipe — "
+                "templates/components/makefile.component-go: no build recipe — "
                 "nothing generates the resource object"
             )
         else:
@@ -3540,6 +3562,102 @@ def check_windows_resources_ship() -> list[str]:
         failures.append(
             "templates/.gitignore.template: `*.syso` is not ignored — the resource object is "
             "generated between the tool run and the build, and a committed one goes stale"
+        )
+
+    return failures
+
+
+def check_gui_binary_ships() -> list[str]:
+    """A project that wants a window must be able to ship one without
+    rediscovering the platform rules.
+
+    The window cannot be the CLI binary: on Windows `-H windowsgui` removes the
+    console the CLI needs. So the template ships a second entrypoint, the
+    `.icns` writer that goes with an `.app` bundle, and a release target that
+    puts both binaries in one archive — and the destination runs on any host
+    because neither tool needs `iconutil` or a Windows toolchain.
+    """
+    failures: list[str] = []
+
+    gui = ROOT / "templates/go/cmd/app-gui/main.go.template"
+    if not gui.exists():
+        failures.append(
+            "templates/go/cmd/app-gui/main.go.template: missing — a project with a window has "
+            "no template to copy"
+        )
+    else:
+        text = gui.read_text()
+        for token, why in (
+            ("//go:build fyne", "the `fyne` build tag"),
+            ("//go:embed icon.png", "the embedded icon"),
+            ("SetIcon", "the window/app icon"),
+            ("--version", "a check that answers before a window opens"),
+            ("--help", "a usage check that answers before a window opens"),
+        ):
+            if token not in text:
+                failures.append(
+                    f"templates/go/cmd/app-gui/main.go.template: no {why} — the window binary "
+                    f"would be untestable headless, or iconless"
+                )
+
+    icns = ROOT / "templates/go/internal/tools/icns"
+    if not icns.is_dir():
+        failures.append(
+            "templates/go/internal/tools/icns: missing — a darwin archive would go without an "
+            "icon the shell can read"
+        )
+    else:
+        if not (icns / "main.go").exists():
+            failures.append("templates/go/internal/tools/icns: no main.go — nothing to copy")
+        if not list(icns.glob("*_test.go")):
+            failures.append(
+                "templates/go/internal/tools/icns: no tests — the container layout would ship "
+                "unexercised"
+            )
+        if not (icns / "README.md").exists():
+            failures.append(
+                "templates/go/internal/tools/icns: no README.md — the copy step and the entry "
+                "sizes are undocumented"
+            )
+        for source in sorted(icns.glob("*.go")):
+            text = source.read_text()
+            if '"github.com/' in text:
+                failures.append(
+                    f"{source.relative_to(ROOT)}: imports a module path — the tool must copy "
+                    f"verbatim into any project"
+                )
+            if "icns" not in text:
+                failures.append(
+                    f"{source.relative_to(ROOT)}: does not write the `icns` magic — the file "
+                    f"would not be a macOS icon container"
+                )
+
+    fragment = ROOT / "templates/components/makefile.component-go"
+    if not fragment.exists():
+        failures.append("templates/components/makefile.component-go: missing")
+    else:
+        text = fragment.read_text()
+        for token, why in (
+            ("GUI_NAME ?=", "the GUI binary name"),
+            ("GUI_PACKAGE ?=", "the GUI package path"),
+            ("release-gui-bin", "a target that builds both binaries"),
+            ("GUI_LDFLAGS += -H windowsgui", "the Windows GUI subsystem link"),
+            ("CGO_ENABLED=1", "a CGO build for the window"),
+            ("-verify", "verification of the built window"),
+            ("icon.icns", "the macOS icon in the bundle"),
+            (".desktop", "the Linux desktop entry"),
+        ):
+            if token not in text:
+                failures.append(
+                    f"templates/components/makefile.component-go: no {why} — a window would ship "
+                    f"without it, and the CLI archive would be the only one"
+                )
+
+    ignore = ROOT / "templates/.gitignore.template"
+    if ignore.exists() and "cmd/*-gui/icon.png" not in ignore.read_text():
+        failures.append(
+            "templates/.gitignore.template: the generated `cmd/*-gui/icon.png` is not ignored — "
+            "it is a copy of the one icon source, written by `build-gui`"
         )
 
     return failures
@@ -4196,6 +4314,7 @@ CHECKS = [
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),
     ("go component packages one top-level folder per archive", check_go_component_archives_one_folder),
     ("Windows resources ship for every Go binary", check_windows_resources_ship),
+    ("GUI binary ships with its platform packaging", check_gui_binary_ships),
     ("README points readers to Releases", check_readme_points_at_releases),
     ("branch gate enforces the documented branch model", check_branch_gate_enforces_documented_branch_model),
     ("Apache license template is complete", check_apache_license_template_is_complete),

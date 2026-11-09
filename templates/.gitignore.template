@@ -43,6 +43,10 @@ build/
 # Windows resource object: generated from assets/logo.png between the tool run
 # and the build, then removed. If one is ever left behind it is stale.
 *.syso
+# The Fyne package embeds this copy; `make build-gui` writes it from
+# assets/logo.png, so the tree keeps one icon source.
+cmd/*-gui/icon.png
+*.icns
 
 # Docker
 docker-compose.override.yml

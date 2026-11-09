@@ -164,6 +164,14 @@ only thing worth building from.
   fails when the finished `.exe` lacks the icon, manifest or version. Every
   Windows binary gets it, the CLI included; `ICON=` (empty) is the explicit
   opt-out, and a missing file is an error rather than a silent iconless build.
+- **The window is a second binary**: `make release-gui-bin` builds the CLI and
+  the Fyne window into one archive. The window is `cmd/<app>-gui` (copy
+  `templates/go/cmd/app-gui`), linked with CGO and, on Windows,
+  `-H windowsgui` — one binary cannot be both, because that flag removes the
+  console the CLI needs. It embeds the icon, answers `--version`/`--help`
+  before opening, and the archive carries a `.desktop` entry on Linux and an
+  `.icns` + `.app` on macOS (copy `templates/go/internal/tools/icns`; no
+  `iconutil`).
 - **In CI**: pushing a `v*` tag runs `.github/workflows/release.go.yml`, which
   builds the platform matrix, uploads the archives, writes `checksums.txt`, and
   creates the GitHub Release. A tag on a commit that is not on `main` is

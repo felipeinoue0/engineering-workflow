@@ -1,0 +1,60 @@
+//go:build fyne
+
+// Command <app-name>-gui is the Fyne window over the same configuration the
+// CLI reads.
+//
+// It is its own entrypoint: nothing sits between a double-click and the window.
+// `--version` and `--help` answer without opening one, so a headless runner can
+// smoke-test the binary that a desktop user will actually run.
+package main
+
+import (
+	_ "embed"
+	"flag"
+	"fmt"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/widget"
+)
+
+// appName is the window title. It is separate from the executable name so a
+// project can ship `<name>-gui` under a friendlier title.
+const appName = "<app-name>"
+
+// Version is set at build time with
+// -ldflags "-X main.Version=<tag>". A build without it reports the placeholder.
+var Version = "dev"
+
+// icon.png is copied here from the single icon source by `make gui-icon`
+// (`release-gui-bin` runs it), so the tree keeps one PNG and no committed copy
+// to drift from it.
+//
+//go:embed icon.png
+var iconPNG []byte
+
+func main() {
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	showHelp := flag.Bool("help", false, "print this help and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("%s %s\n", appName, Version)
+		return
+	}
+
+	if *showHelp {
+		fmt.Printf("usage: %s [--version] [--help]\n", appName)
+		return
+	}
+
+	application := app.New()
+	application.SetIcon(fyne.NewStaticResource("icon.png", iconPNG))
+
+	window := application.NewWindow(appName)
+	// Replace this with your interface. Keeping a real widget here means the
+	// first run proves the window opens and draws before any feature exists.
+	window.SetContent(widget.NewLabel("Replace this label with your interface."))
+	window.Resize(fyne.NewSize(900, 600))
+	window.ShowAndRun()
+}
