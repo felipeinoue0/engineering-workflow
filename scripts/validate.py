@@ -170,6 +170,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/workflows/ci.rust.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.mixed.yml.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/release.go.yml.template": ["<component-directory>"],
+    "templates/.github/workflows/release.go-gui.yml.template": ["<component-directory>", "<project-name>"],
     "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
     "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
     "templates/scripts/dev-up.py.template": ["<start-marker>"],
@@ -4202,22 +4203,132 @@ def check_shipped_gates_cannot_swallow_failures() -> list[str]:
 
 
 def check_release_template_has_curated_header() -> list[str]:
-    path = ROOT / "templates/.github/workflows/release.go.yml.template"
+    paths = sorted(glob.glob("templates/.github/workflows/release*.yml*"))
+    if not paths:
+        return ["templates/.github/workflows/: no release workflow template found"]
+    failures: list[str] = []
+    for rel in paths:
+        text = (ROOT / rel).read_text()
+        if "--generate-notes" in text and "release-notes.sh" not in text:
+            failures.append(f"{rel}: relies on --generate-notes which misses squash-merged PRs — use scripts/release-notes.sh")
+        if "release-notes.sh" not in text:
+            failures.append(f"{rel}: must invoke scripts/release-notes.sh")
+        for token in ["@VERSION@", "@COMMIT@", "@RUN@"]:
+            if token not in text:
+                failures.append(f"{rel}: missing placeholder {token}")
+        if "Download" not in text or "Verify" not in text:
+            failures.append(f"{rel}: missing Download/Verify sections")
+        if "Skipped is not passed" not in text:
+            failures.append(f"{rel}: must state skipped is not passed")
+    return failures
+
+
+def check_gui_release_workflow_matrix() -> list[str]:
+    """The GUI release workflow must build each platform on a runner that can.
+
+    A window is a CGO build, so it compiles on a runner of the target OS. The
+    CLI workflow builds all six platforms on `ubuntu-latest` with
+    `CGO_ENABLED=0`; copying that matrix here produces six console archives and
+    a green run. The arm64 GUI targets need `fyne-cross` and a Docker
+    cross-build, so they ship the CLI until that lands — and the notes say so.
+    """
+    path = ROOT / "templates/.github/workflows/release.go-gui.yml.template"
     if not path.exists():
-        return [f"{path.relative_to(ROOT)}: missing"]
+        return [
+            "templates/.github/workflows/release.go-gui.yml.template: missing — a project "
+            "with a window has no release workflow that can build one"
+        ]
+
     text = path.read_text()
     failures: list[str] = []
-    if "--generate-notes" in text and "release-notes.sh" not in text:
-        failures.append("templates/.github/workflows/release.go.yml.template: relies on --generate-notes which misses squash-merged PRs — use scripts/release-notes.sh")
-    if "release-notes.sh" not in text:
-        failures.append("templates/.github/workflows/release.go.yml.template: must invoke scripts/release-notes.sh")
-    for token in ["@VERSION@", "@COMMIT@", "@RUN@"]:
+
+    for token, why in (
+        ("make release-gui-bin", "the CLI + GUI build"),
+        ("make release-bin", "the CLI-only fallback for a platform that cannot link a window"),
+        ("windows-latest", "a native Windows build and smoke run"),
+        ("macos-latest", "a native macOS build"),
+        ("macos-15-intel", "a native macOS amd64 build (the arm64 runner cannot link one)"),
+        ("if: matrix.gui", "a step that builds the window only where it can be linked"),
+        ("${{ !matrix.gui }}", "a step that builds the CLI-only archive where it must"),
+    ):
         if token not in text:
-            failures.append(f"templates/.github/workflows/release.go.yml.template: missing placeholder {token}")
-    if "Download" not in text or "Verify" not in text:
-        failures.append("templates/.github/workflows/release.go.yml.template: missing Download/Verify sections")
-    if "Skipped is not passed" not in text:
-        failures.append("templates/.github/workflows/release.go.yml.template: must state skipped is not passed")
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: no {why} "
+                f"(`{token}`) — a window would silently be missing from the release"
+            )
+
+    rows = re.findall(
+        r"(?ms)^\s*-\s+platform:\s*(\S+)\n(.*?)(?=^\s*-\s+platform:|\Z)", text
+    )
+    seen: dict[str, str] = {}
+    for platform, body in rows:
+        runner = re.search(r"(?m)^\s*runner:\s*(\S+)", body)
+        goos = re.search(r"(?m)^\s*goos:\s*(\S+)", body)
+        gui = re.search(r"(?m)^\s*gui:\s*(\S+)", body)
+        if not (runner and goos and gui):
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: matrix row "
+                f"{platform} is missing runner/goos/gui"
+            )
+            continue
+        seen[platform] = gui.group(1)
+        if gui.group(1) != "true":
+            continue
+        expected = {"windows": "windows-", "darwin": "macos-", "linux": "ubuntu-"}[goos.group(1)]
+        if not runner.group(1).startswith(expected):
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: {platform} is a "
+                f"CGO build but runs on {runner.group(1)} — the {goos.group(1)} window is "
+                f"linked on a {expected}* runner, not cross-compiled"
+            )
+
+    for platform in ("linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64", "darwin-amd64", "darwin-arm64"):
+        if platform not in seen:
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: no matrix row for "
+                f"{platform} — the release would omit a platform a user can download"
+            )
+
+    for platform in ("linux-arm64", "windows-arm64"):
+        if seen.get(platform) == "true":
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: {platform} claims a "
+                f"window but needs fyne-cross, which this workflow does not run — the job "
+                f"would fail on the first tag"
+            )
+
+    smoke = re.search(r"(?ms)^  smoke:\s*$\n(.*?)(?=^  [a-z-]+:\s*$)", text)
+    if not smoke:
+        failures.append(
+            "templates/.github/workflows/release.go-gui.yml.template: no `smoke` job — a "
+            "window that will not start on Windows would ship"
+        )
+    else:
+        body = smoke.group(1)
+        for token, why in (
+            ("windows-latest", "a Windows runner"),
+            ("--version", "a version check on the CLI"),
+            ("--help", "a load check on the window"),
+        ):
+            if token not in body:
+                failures.append(
+                    f"templates/.github/workflows/release.go-gui.yml.template: the smoke job "
+                    f"has no {why} (`{token}`)"
+                )
+
+    publish = re.search(r"(?ms)^  publish:\s*$\n(.*?)(?=^  [a-z-]+:\s*$|\Z)", text)
+    if publish:
+        needs = re.search(r"(?m)^    needs:\s*(.+)$", publish.group(1))
+        if not needs or "smoke" not in needs.group(1):
+            failures.append(
+                "templates/.github/workflows/release.go-gui.yml.template: `publish` does not need "
+                "`smoke` — a failed smoke test would still publish the archives"
+            )
+    else:
+        failures.append(
+            "templates/.github/workflows/release.go-gui.yml.template: no `publish` job"
+        )
+
     return failures
 
 
@@ -4315,6 +4426,7 @@ CHECKS = [
     ("go component packages one top-level folder per archive", check_go_component_archives_one_folder),
     ("Windows resources ship for every Go binary", check_windows_resources_ship),
     ("GUI binary ships with its platform packaging", check_gui_binary_ships),
+    ("GUI release workflow builds each platform on a runner that can", check_gui_release_workflow_matrix),
     ("README points readers to Releases", check_readme_points_at_releases),
     ("branch gate enforces the documented branch model", check_branch_gate_enforces_documented_branch_model),
     ("Apache license template is complete", check_apache_license_template_is_complete),
