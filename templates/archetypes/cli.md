@@ -39,6 +39,11 @@ A CLI ships a binary, so it also ships a release pipeline:
   (`<app>_<version>_<os>_<arch>/`), so the download never scatters files into
   the user's working directory. `release-bin` asserts the layout and fails when
   it is not met.
+- Every Windows binary is built with a resource object generated from
+  `assets/logo.png`: icon, per-monitor DPI manifest and version block. Copy
+  `templates/go/internal/tools/winres` to `internal/tools/winres`;
+  `release-bin` writes the `.syso`, builds with it, verifies the finished
+  `.exe`, and removes it. `ICON=` (empty) opts out.
 - `make release-bin GOOS=… GOARCH=…` builds and packages one platform — what
   the release workflow calls once per matrix entry.
 - `checksums.txt` is written next to the archives, so a user can verify a

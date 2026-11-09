@@ -157,6 +157,13 @@ only thing worth building from.
   and the licenses into the directory the user ran the command in — which is
   what makes the README's `cd <folder>` and `./add_to_path.sh` line up.
   `release-bin` asserts the layout and fails the build when it is not met.
+- **Windows resources**: Go has no icon/manifest/version flag — the only hook
+  is a `.syso` beside the package. `release-bin` runs
+  `internal/tools/winres` (copy `templates/go/internal/tools/winres`) to write
+  one from the single PNG at `assets/logo.png`, builds with it, removes it, and
+  fails when the finished `.exe` lacks the icon, manifest or version. Every
+  Windows binary gets it, the CLI included; `ICON=` (empty) is the explicit
+  opt-out, and a missing file is an error rather than a silent iconless build.
 - **In CI**: pushing a `v*` tag runs `.github/workflows/release.go.yml`, which
   builds the platform matrix, uploads the archives, writes `checksums.txt`, and
   creates the GitHub Release. A tag on a commit that is not on `main` is

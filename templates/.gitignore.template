@@ -40,6 +40,9 @@ coverage/
 *.log
 build/
 *.tar.gz
+# Windows resource object: generated from assets/logo.png between the tool run
+# and the build, then removed. If one is ever left behind it is stale.
+*.syso
 
 # Docker
 docker-compose.override.yml

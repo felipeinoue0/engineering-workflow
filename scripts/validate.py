@@ -3440,6 +3440,111 @@ def check_go_component_archives_one_folder() -> list[str]:
     return failures
 
 
+def check_windows_resources_ship() -> list[str]:
+    """Every Windows Go binary must carry an icon, a manifest and a version block.
+
+    Go has no flag for any of it: the only hook is a `.syso` sitting beside the
+    package being built. A fragment that builds `windows/amd64` without one
+    ships an iconless console program with an empty Properties page, and nothing
+    fails — the archive looks complete. The generator therefore ships, the
+    fragment invokes it, the icon ships, and the `.syso` it leaves behind is
+    gitignored.
+    """
+    failures: list[str] = []
+
+    tool = ROOT / "templates/go/internal/tools/winres"
+    if not tool.is_dir():
+        failures.append(
+            "templates/go/internal/tools/winres: missing — the fragment has nothing "
+            "to generate the Windows resource object"
+        )
+    else:
+        sources = sorted(tool.glob("*.go"))
+        if not (tool / "main.go").exists():
+            failures.append(
+                "templates/go/internal/tools/winres: no main.go — the directory has no "
+                "entry point to copy"
+            )
+        if not list(tool.glob("*_test.go")):
+            failures.append(
+                "templates/go/internal/tools/winres: no tests — the resource tree, manifest "
+                "and version block would ship unexercised"
+            )
+        if not (tool / "README.md").exists():
+            failures.append(
+                "templates/go/internal/tools/winres: no README.md — the copy step and the "
+                "flags are undocumented"
+            )
+        packed = []
+        for path in sources:
+            text = path.read_text()
+            if '"github.com/' in text:
+                failures.append(
+                    f"{path.relative_to(ROOT)}: imports a module path — the tool must copy "
+                    f"verbatim into any project, so it may import the standard library only"
+                )
+            packed.append(text)
+        body = "\n".join(packed)
+        for token, what in (
+            ("RTIcon", "the icon resource"),
+            ("RTManifest", "the manifest resource"),
+            ("RTVersion", "the version resource"),
+        ):
+            if token not in body:
+                failures.append(
+                    f"templates/go/internal/tools/winres: nothing writes {what} — the .syso "
+                    f"would carry a partial resource table"
+                )
+
+    icon = ROOT / "templates/assets/logo.png"
+    if not icon.exists():
+        failures.append(
+            "templates/assets/logo.png: missing — `release-bin` builds Windows binaries with an "
+            "icon by default, so the one icon source is part of the template"
+        )
+    elif not icon.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        failures.append(
+            "templates/assets/logo.png: not a PNG — winres decodes PNG only, so a renamed "
+            "JPEG/ICO would fail at build time"
+        )
+
+    fragment = ROOT / "templates/components/makefile.component-go"
+    if not fragment.exists():
+        failures.append("templates/components/makefile.component-go: missing")
+    else:
+        text = fragment.read_text()
+        recipe = makefile_recipe(text, "release-bin")
+        if recipe is None:
+            failures.append(
+                "templates/components/makefile.component-go: `release-bin` has no recipe — "
+                "nothing generates the resource object"
+            )
+        else:
+            for token, why in (
+                ("ICON ?=", "the icon variable"),
+                ("WINRES ?=", "the generator variable"),
+                ("-out", "writing the .syso"),
+                ("-require-resources", "requiring the resources on the built binary"),
+                ("-verify-console", "verifying the built binary"),
+                ("GOHOSTOS", "building the generator for the host, not the target"),
+                ("trap", "removing the generated .syso even when the build fails"),
+            ):
+                if token not in (text if token.endswith("?=") else recipe):
+                    failures.append(
+                        f"templates/components/makefile.component-go: no {why} — the Windows "
+                        f"binary would ship without its resources, or with a stale .syso"
+                    )
+
+    ignore = ROOT / "templates/.gitignore.template"
+    if ignore.exists() and "*.syso" not in ignore.read_text():
+        failures.append(
+            "templates/.gitignore.template: `*.syso` is not ignored — the resource object is "
+            "generated between the tool run and the build, and a committed one goes stale"
+        )
+
+    return failures
+
+
 def check_readme_points_at_releases() -> list[str]:
     """The README template must link to the releases page where the binaries live.
 
@@ -4090,6 +4195,7 @@ CHECKS = [
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),
     ("go component packages one top-level folder per archive", check_go_component_archives_one_folder),
+    ("Windows resources ship for every Go binary", check_windows_resources_ship),
     ("README points readers to Releases", check_readme_points_at_releases),
     ("branch gate enforces the documented branch model", check_branch_gate_enforces_documented_branch_model),
     ("Apache license template is complete", check_apache_license_template_is_complete),

@@ -35,6 +35,12 @@ check:
 # to be in -- usually ~/Downloads -- and `add_to_path.sh` then adds that
 # directory to PATH instead of the extracted tool. `release-bin` asserts the
 # layout after packaging, so a regression fails the build instead of shipping.
+#
+# Windows binaries also carry their resources: `release-bin` runs
+# `internal/tools/winres` to write a .syso from the single PNG in `ICON`, builds
+# with it in place, removes it, and then verifies the finished .exe. No Windows
+# toolchain is involved, so the macOS, Linux and Windows binaries all get their
+# icon and version block from the same host.
 # ---------------------------------------------------------------------------
 
 # Name of the binary. Defaults to the directory name, which is right for a
@@ -54,6 +60,23 @@ VERSION_PKG ?= main.Version
 # The package to build. `.` for a main package at the component root, or
 # `./cmd/<name>` when the layout keeps the entry point in its own directory.
 MAIN_PACKAGE ?= .
+
+# --- Windows resources -------------------------------------------------------
+# Go has no flag for an icon, a manifest or a version block; the only hook is a
+# .syso object sitting beside the package being built. `winres` writes one from
+# the single PNG below, so every Windows binary -- CLI included -- carries the
+# icon in Explorer, a per-monitor DPI manifest, and a Properties page that
+# names the release.
+#
+# ICON is the one icon file in the tree: no committed .ico to drift from it.
+# Set `ICON=` (empty) to build Windows binaries without resources; a missing
+# file is an error, because a release that silently loses its icon looks fine.
+ICON ?= assets/logo.png
+WINRES ?= internal/tools/winres
+PRODUCT_NAME ?= $(APP_NAME)
+DESCRIPTION ?= $(APP_NAME)
+COMPANY ?= $(APP_NAME)
+APP_ID ?= com.example.$(APP_NAME)
 
 # Where the version comes from. `git describe` gives the last tag, so a build
 # from a tagged commit carries that tag and any other build carries its SHA.
@@ -105,8 +128,29 @@ release-bin: ## Build and package the binary for one platform (GOOS/GOARCH)
 	mkdir -p "$(abspath $(DIST_DIR))"; \
 	rm -rf "$$stage_root"; mkdir -p "$$stage"; \
 	echo "building $(APP_NAME) $(VERSION) for $${os}/$${arch}"; \
+	syso=""; \
+	if [ "$$os" = "windows" ] && [ -n "$(ICON)" ]; then \
+	  if [ ! -f "$(ICON)" ]; then \
+	    echo "ERROR: $(ICON) is missing -- add it, or set ICON= (empty) to build without resources" >&2; exit 1; \
+	  fi; \
+	  if [ ! -f "$(WINRES)/main.go" ]; then \
+	    echo "ERROR: $(WINRES) is missing -- copy templates/go/internal/tools/winres there, or set ICON= to build without resources" >&2; exit 1; \
+	  fi; \
+	  pkgdir="$(MAIN_PACKAGE)"; [ "$$pkgdir" = "." ] || pkgdir="$${pkgdir%/}"; \
+	  syso="$$pkgdir/rsrc_windows_$${arch}.syso"; \
+	  trap 'rm -f "$$syso"' EXIT; \
+	  echo "writing $$syso from $(ICON)"; \
+	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	    go run "./$(WINRES)" -icon "$(ICON)" -out "$$syso" -arch "$$arch" \
+	      -name "$(PRODUCT_NAME)" -description "$(DESCRIPTION)" -company "$(COMPANY)" \
+	      -app-id "$(APP_ID)" -version "$(VERSION)"; \
+	fi; \
 	CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags "$(LDFLAGS)" -o "$$stage/$(APP_NAME)$$ext" $(MAIN_PACKAGE); \
 	if [ -n "$(APP_NAME_SHORT)" ]; then cp "$$stage/$(APP_NAME)$$ext" "$$stage/$(APP_NAME_SHORT)$$ext"; fi; \
+	if [ -n "$$syso" ]; then \
+	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	    go run "./$(WINRES)" -require-resources -verify-console "$$stage/$(APP_NAME)$$ext"; \
+	fi; \
 	for f in $(RELEASE_FILES); do \
 	  if [ -f "$$f" ]; then cp "$$f" "$$stage/"; \
 	  else echo "ERROR: $$f is missing from the archive -- set RELEASE_FILES to the files it must carry" >&2; exit 1; fi; \
