@@ -46,6 +46,9 @@ build/
 # The Fyne package embeds this copy; `make build-gui` writes it from
 # assets/logo.png, so the tree keeps one icon source.
 cmd/*-gui/icon.png
+# fyne-cross does not pass -ldflags through reliably; the release workflow
+# injects the version through this generated file instead.
+cmd/*-gui/zz_version_generated.go
 *.icns
 
 # Docker

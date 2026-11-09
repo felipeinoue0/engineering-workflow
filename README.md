@@ -136,7 +136,7 @@ The workflow follows a structured approach:
 | `.github/workflows/ci.rust.yml.template` | Rust component CI (release-only) |
 | `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
 | `.github/workflows/release.go.yml.template` | Release workflow: publishes the platform matrix to a GitHub Release on a `v*` tag (checksums included) |
-| `.github/workflows/release.go-gui.yml.template` | Release workflow for a project with a Fyne window: each window is linked on a runner of its own OS, the arm64 targets ship CLI-only, and `publish` waits on a Windows smoke test |
+| `.github/workflows/release.go-gui.yml.template` | Release workflow for a project with a Fyne window: the four native-runner targets link it there, `gui-cross` builds the two arm64 windows with `fyne-cross`, and `publish` waits on a Windows smoke test |
 | `.github/workflows/branch-gate.yml.template` | Branch gate: fails a pull request whose branch does not follow the model (feature branches to `dev`, `dev` to `main`) — a guard rail, not a lock |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |

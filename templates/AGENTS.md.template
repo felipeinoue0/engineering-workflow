@@ -177,10 +177,10 @@ only thing worth building from.
   creates the GitHub Release. A tag on a commit that is not on `main` is
   refused — the release workflow will not publish an unreleased commit.
   A project with a window uses `release.go-gui.yml` **instead** (copy it from
-  `release.go-gui.yml.template`): the window is a CGO build, so it compiles on
-  a runner of the target OS, and the two arm64 targets ship the CLI only until
-  `fyne-cross` lands. Its `publish` job waits on a `windows-latest` smoke test
-  that runs the CLI and loads the window.
+  `release.go-gui.yml.template`): the window is a CGO build, so the four targets
+  with a native runner link it there, and `gui-cross` builds the two arm64
+  windows with `fyne-cross` inside its Docker image. Its `publish` job waits on
+  a `windows-latest` smoke test that runs the CLI and loads the window.
 - **Tagging** (after the `dev` → `main` merge, never before):
   ```bash
   git fetch origin main

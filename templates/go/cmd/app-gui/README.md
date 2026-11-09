@@ -22,6 +22,12 @@ icon source (`assets/logo.png` by default) and is gitignored. `main.go` embeds
 it with `//go:embed`, so a GUI build without an icon cannot compile — there is
 no iconless window.
 
+A cross build (`linux/arm64`, `windows/arm64`) compiles the package with
+`fyne-cross` instead, then hands the result to the same packaging:
+`make release-gui-bin GUI_BINARY=<path>`. The release workflow does this, and
+it runs `make gui-icon` first because `fyne-cross` compiles the package before
+any fragment target would have copied the icon.
+
 ## Why two binaries
 
 On Windows, `-H windowsgui` links the GUI subsystem and removes the console —

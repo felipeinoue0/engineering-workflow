@@ -62,9 +62,10 @@ A CLI ships a binary, so it also ships a release pipeline:
 - `templates/.github/workflows/release.go.yml.template` publishes the archives
   to a GitHub Release when a `v*` tag is pushed. Use `<component-directory>` =
   `.` for a single-component CLI. A project with a window copies
-  `release.go-gui.yml.template` instead: CGO is linked on the target OS, and a
-  `windows-latest` smoke job runs the CLI and loads the window before anything
-  is published.
+  `release.go-gui.yml.template` instead: the four targets with a native runner
+  link the window there, `gui-cross` builds the two arm64 windows with
+  `fyne-cross`, and a `windows-latest` smoke job runs the CLI and loads the
+  window before anything is published.
 - The README's `## Repository` section links to the releases page, and the
   optional `## Install` section explains the download, the installer, and the
   checksum verification.

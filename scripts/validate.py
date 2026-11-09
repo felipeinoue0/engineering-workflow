@@ -3641,6 +3641,7 @@ def check_gui_binary_ships() -> list[str]:
         for token, why in (
             ("GUI_NAME ?=", "the GUI binary name"),
             ("GUI_PACKAGE ?=", "the GUI package path"),
+            ("GUI_BINARY ?=", "the prebuilt-window hand-off the cross job needs"),
             ("release-gui-bin", "a target that builds both binaries"),
             ("GUI_LDFLAGS += -H windowsgui", "the Windows GUI subsystem link"),
             ("CGO_ENABLED=1", "a CGO build for the window"),
@@ -3655,11 +3656,17 @@ def check_gui_binary_ships() -> list[str]:
                 )
 
     ignore = ROOT / "templates/.gitignore.template"
-    if ignore.exists() and "cmd/*-gui/icon.png" not in ignore.read_text():
-        failures.append(
-            "templates/.gitignore.template: the generated `cmd/*-gui/icon.png` is not ignored — "
-            "it is a copy of the one icon source, written by `build-gui`"
-        )
+    if ignore.exists():
+        ignore_text = ignore.read_text()
+        for token, why in (
+            ("cmd/*-gui/icon.png", "the generated window icon"),
+            ("cmd/*-gui/zz_version_generated.go", "the version fyne-cross cannot receive through -ldflags"),
+        ):
+            if token not in ignore_text:
+                failures.append(
+                    f"templates/.gitignore.template: `{token}` is not ignored — {why} is a "
+                    f"generated file that would be committed and make the tree look modified"
+                )
 
     return failures
 
@@ -4326,11 +4333,12 @@ def check_release_template_has_curated_header() -> list[str]:
 def check_gui_release_workflow_matrix() -> list[str]:
     """The GUI release workflow must build each platform on a runner that can.
 
-    A window is a CGO build, so it compiles on a runner of the target OS. The
-    CLI workflow builds all six platforms on `ubuntu-latest` with
-    `CGO_ENABLED=0`; copying that matrix here produces six console archives and
-    a green run. The arm64 GUI targets need `fyne-cross` and a Docker
-    cross-build, so they ship the CLI until that lands — and the notes say so.
+    A window is a CGO build, so the four targets with a matching OS runner link
+    it there; `linux/arm64` and `windows/arm64` have no cross toolchain on a
+    stock image, so `gui-cross` builds them with `fyne-cross` inside its Docker
+    image and hands the result to `make release-gui-bin` through `GUI_BINARY`.
+    Copying the CLI workflow's `ubuntu-latest` matrix produces six console
+    archives and a green run.
     """
     path = ROOT / "templates/.github/workflows/release.go-gui.yml.template"
     if not path.exists():
@@ -4344,12 +4352,11 @@ def check_gui_release_workflow_matrix() -> list[str]:
 
     for token, why in (
         ("make release-gui-bin", "the CLI + GUI build"),
-        ("make release-bin", "the CLI-only fallback for a platform that cannot link a window"),
+        ("fyne-cross", "a cross build for the two arm64 targets"),
+        ("GUI_BINARY", "the prebuilt window the cross job packages"),
         ("windows-latest", "a native Windows build and smoke run"),
         ("macos-latest", "a native macOS build"),
         ("macos-15-intel", "a native macOS amd64 build (the arm64 runner cannot link one)"),
-        ("if: matrix.gui", "a step that builds the window only where it can be linked"),
-        ("${{ !matrix.gui }}", "a step that builds the CLI-only archive where it must"),
     ):
         if token not in text:
             failures.append(
@@ -4357,11 +4364,17 @@ def check_gui_release_workflow_matrix() -> list[str]:
                 f"(`{token}`) — a window would silently be missing from the release"
             )
 
-    rows = re.findall(
-        r"(?ms)^\s*-\s+platform:\s*(\S+)\n(.*?)(?=^\s*-\s+platform:|\Z)", text
-    )
+    def job_rows(job: str) -> list[tuple[str, str]]:
+        block = re.search(rf"(?ms)^  {job}:\s*$\n(.*?)(?=^  [a-z-]+:\s*$|\Z)", text)
+        if not block:
+            return []
+        return re.findall(
+            r"(?ms)^\s*-\s+platform:\s*(\S+)\n(.*?)(?=^\s*-\s+platform:|\Z)", block.group(1)
+        )
+
     seen: dict[str, str] = {}
-    for platform, body in rows:
+
+    for platform, body in job_rows("build"):
         runner = re.search(r"(?m)^\s*runner:\s*(\S+)", body)
         goos = re.search(r"(?m)^\s*goos:\s*(\S+)", body)
         gui = re.search(r"(?m)^\s*gui:\s*(\S+)", body)
@@ -4371,7 +4384,7 @@ def check_gui_release_workflow_matrix() -> list[str]:
                 f"{platform} is missing runner/goos/gui"
             )
             continue
-        seen[platform] = gui.group(1)
+        seen[platform] = "gui"
         if gui.group(1) != "true":
             continue
         expected = {"windows": "windows-", "darwin": "macos-", "linux": "ubuntu-"}[goos.group(1)]
@@ -4382,6 +4395,49 @@ def check_gui_release_workflow_matrix() -> list[str]:
                 f"linked on a {expected}* runner, not cross-compiled"
             )
 
+    cross = re.search(r"(?ms)^  gui-cross:\s*$\n(.*?)(?=^  [a-z-]+:\s*$|\Z)", text)
+    if not cross:
+        failures.append(
+            "templates/.github/workflows/release.go-gui.yml.template: no `gui-cross` job — "
+            "the two arm64 targets would ship without a window"
+        )
+    else:
+        for token, why in (
+            ("fyne-cross", "a fyne-cross invocation"),
+            ("-arch", "the target architecture"),
+            ("GUI_BINARY", "the hand-off to `make release-gui-bin`"),
+            ("zz_version_generated.go", "a version injected without -ldflags"),
+            ("make gui-icon", "the icon copy fyne-cross needs before it compiles"),
+        ):
+            if token not in cross.group(1):
+                failures.append(
+                    f"templates/.github/workflows/release.go-gui.yml.template: `gui-cross` has "
+                    f"no {why} — the cross-built window would be unversioned or unpackaged"
+                )
+
+    for platform, body in job_rows("gui-cross"):
+        runner = re.search(r"(?m)^\s*runner:\s*(\S+)", body)
+        target = re.search(r"(?m)^\s*target:\s*(\S+)", body)
+        goos = re.search(r"(?m)^\s*goos:\s*(\S+)", body)
+        if not (runner and target and goos):
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: gui-cross row "
+                f"{platform} is missing runner/target/goos"
+            )
+            continue
+        seen[platform] = "cross"
+        if not runner.group(1).startswith("ubuntu-"):
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: {platform} is built "
+                f"with fyne-cross, which needs a Docker-capable Ubuntu runner, not "
+                f"{runner.group(1)}"
+            )
+        if target.group(1) != goos.group(1):
+            failures.append(
+                f"templates/.github/workflows/release.go-gui.yml.template: {platform} targets "
+                f"{target.group(1)} but packages {goos.group(1)}"
+            )
+
     for platform in ("linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64", "darwin-amd64", "darwin-arm64"):
         if platform not in seen:
             failures.append(
@@ -4390,11 +4446,10 @@ def check_gui_release_workflow_matrix() -> list[str]:
             )
 
     for platform in ("linux-arm64", "windows-arm64"):
-        if seen.get(platform) == "true":
+        if seen.get(platform) != "cross":
             failures.append(
-                f"templates/.github/workflows/release.go-gui.yml.template: {platform} claims a "
-                f"window but needs fyne-cross, which this workflow does not run — the job "
-                f"would fail on the first tag"
+                f"templates/.github/workflows/release.go-gui.yml.template: {platform} is not in "
+                f"`gui-cross` — a window for it needs fyne-cross, which only that job runs"
             )
 
     smoke = re.search(r"(?ms)^  smoke:\s*$\n(.*?)(?=^  [a-z-]+:\s*$)", text)
@@ -4419,11 +4474,19 @@ def check_gui_release_workflow_matrix() -> list[str]:
     publish = re.search(r"(?ms)^  publish:\s*$\n(.*?)(?=^  [a-z-]+:\s*$|\Z)", text)
     if publish:
         needs = re.search(r"(?m)^    needs:\s*(.+)$", publish.group(1))
-        if not needs or "smoke" not in needs.group(1):
+        if not needs:
             failures.append(
-                "templates/.github/workflows/release.go-gui.yml.template: `publish` does not need "
-                "`smoke` — a failed smoke test would still publish the archives"
+                "templates/.github/workflows/release.go-gui.yml.template: `publish` declares no "
+                "`needs` — it could run before the platforms are built"
             )
+        else:
+            for dependency in ("build", "gui-cross", "smoke"):
+                if dependency not in needs.group(1):
+                    failures.append(
+                        f"templates/.github/workflows/release.go-gui.yml.template: `publish` does "
+                        f"not need `{dependency}` — a failed {dependency} job would still "
+                        f"publish the archives"
+                    )
     else:
         failures.append(
             "templates/.github/workflows/release.go-gui.yml.template: no `publish` job"

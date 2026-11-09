@@ -122,6 +122,11 @@ GUI_NAME ?= $(APP_NAME)-gui
 GUI_PACKAGE ?= ./cmd/$(GUI_NAME)
 GUI_TAGS ?= fyne
 ICNS_TOOL ?= internal/tools/icns
+
+# A prebuilt window to package instead of compiling one. The GUI release
+# workflow's cross job builds it with fyne-cross and passes the path; empty
+# means build it here, which needs CGO and a toolchain for the target OS.
+GUI_BINARY ?=
 GUI_LDFLAGS = -X $(VERSION_PKG)=$(VERSION)
 ifeq ($(GOOS),windows)
 GUI_LDFLAGS += -H windowsgui
@@ -196,6 +201,22 @@ build-cli:
 	    go run "./$(WINRES)" -require-resources -verify-console "$$stage/$(APP_NAME)$$ext"; \
 	fi
 
+# Copy the one icon source beside the GUI package, where //go:embed finds it.
+# `build-gui` does this itself; a cross build needs it *before* fyne-cross
+# compiles the package, so the workflow calls this target first.
+gui-icon: ## Copy the icon source next to the GUI package (for //go:embed)
+	@set -eu; \
+	if [ ! -d "$(GUI_PACKAGE)" ]; then \
+	  echo "ERROR: GUI_PACKAGE=$(GUI_PACKAGE) does not exist -- copy templates/go/cmd/app-gui there, or set GUI_PACKAGE" >&2; exit 1; \
+	fi; \
+	if [ -z "$(ICON)" ]; then \
+	  echo "ERROR: ICON is empty -- the GUI embeds it, so there is no iconless window" >&2; exit 1; \
+	fi; \
+	if [ ! -f "$(ICON)" ]; then \
+	  echo "ERROR: $(ICON) is missing -- add it, or drop release-gui-bin" >&2; exit 1; \
+	fi; \
+	cp "$(ICON)" "$(GUI_PACKAGE)/icon.png"
+
 # The window, and the platform files that make a download look like an
 # application: a .desktop entry on Linux, an .icns and a .app bundle on macOS,
 # and the GUI-subsystem .syso on Windows.
@@ -216,25 +237,43 @@ build-gui:
 	stage_root="$(abspath $(BUILD_DIR)/stage)"; \
 	stage="$$stage_root/$$folder"; \
 	mkdir -p "$$stage" "$(BUILD_DIR)/icons"; \
-	cp "$(ICON)" "$(GUI_PACKAGE)/icon.png"; \
-	echo "building $(GUI_NAME) $(VERSION) for $${os}/$${arch}"; \
-	syso=""; \
-	if [ "$$os" = "windows" ]; then \
-	  if [ ! -f "$(WINRES)/main.go" ]; then \
-	    echo "ERROR: $(WINRES) is missing -- copy templates/go/internal/tools/winres there" >&2; exit 1; \
+	if [ -n "$(GUI_BINARY)" ]; then \
+	  if [ ! -f "$(GUI_BINARY)" ]; then \
+	    echo "ERROR: GUI_BINARY=$(GUI_BINARY) does not exist -- the prebuilt window is missing" >&2; exit 1; \
 	  fi; \
-	  syso="$(GUI_PACKAGE)/rsrc_windows_$${arch}.syso"; \
-	  trap 'rm -f "$$syso"' EXIT; \
-	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
-	    go run "./$(WINRES)" -icon "$(ICON)" -out "$$syso" -arch "$$arch" \
-	      -name "$(GUI_NAME)" -description "$(DESCRIPTION)" -company "$(COMPANY)" \
-	      -app-id "$(APP_ID).gui" -version "$(VERSION)"; \
-	fi; \
-	CGO_ENABLED=1 GOOS="$$os" GOARCH="$$arch" go build -trimpath -tags "$(GUI_TAGS)" \
-	  -ldflags "$(GUI_LDFLAGS)" -o "$$stage/$(GUI_NAME)$$ext" $(GUI_PACKAGE); \
-	if [ -n "$$syso" ]; then \
-	  GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
-	    go run "./$(WINRES)" -verify "$$stage/$(GUI_NAME)$$ext"; \
+	  cp "$(GUI_BINARY)" "$$stage/$(GUI_NAME)$$ext"; \
+	  echo "packaging the prebuilt $(GUI_NAME) from $(GUI_BINARY)"; \
+	  if [ "$$os" = "windows" ]; then \
+	    if [ ! -f "$(WINRES)/main.go" ]; then \
+	      echo "ERROR: $(WINRES) is missing -- copy templates/go/internal/tools/winres there" >&2; exit 1; \
+	    fi; \
+	    GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	      go run "./$(WINRES)" -verify "$$stage/$(GUI_NAME)$$ext"; \
+	  fi; \
+	else \
+	  if [ ! -d "$(GUI_PACKAGE)" ]; then \
+	    echo "ERROR: GUI_PACKAGE=$(GUI_PACKAGE) does not exist -- copy templates/go/cmd/app-gui there, or set GUI_PACKAGE" >&2; exit 1; \
+	  fi; \
+	  cp "$(ICON)" "$(GUI_PACKAGE)/icon.png"; \
+	  echo "building $(GUI_NAME) $(VERSION) for $${os}/$${arch}"; \
+	  syso=""; \
+	  if [ "$$os" = "windows" ]; then \
+	    if [ ! -f "$(WINRES)/main.go" ]; then \
+	      echo "ERROR: $(WINRES) is missing -- copy templates/go/internal/tools/winres there" >&2; exit 1; \
+	    fi; \
+	    syso="$(GUI_PACKAGE)/rsrc_windows_$${arch}.syso"; \
+	    trap 'rm -f "$$syso"' EXIT; \
+	    GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	      go run "./$(WINRES)" -icon "$(ICON)" -out "$$syso" -arch "$$arch" \
+	        -name "$(GUI_NAME)" -description "$(DESCRIPTION)" -company "$(COMPANY)" \
+	        -app-id "$(APP_ID).gui" -version "$(VERSION)"; \
+	  fi; \
+	  CGO_ENABLED=1 GOOS="$$os" GOARCH="$$arch" go build -trimpath -tags "$(GUI_TAGS)" \
+	    -ldflags "$(GUI_LDFLAGS)" -o "$$stage/$(GUI_NAME)$$ext" $(GUI_PACKAGE); \
+	  if [ -n "$$syso" ]; then \
+	    GOOS="$$(go env GOHOSTOS)" GOARCH="$$(go env GOHOSTARCH)" CGO_ENABLED=0 \
+	      go run "./$(WINRES)" -verify "$$stage/$(GUI_NAME)$$ext"; \
+	  fi; \
 	fi; \
 	if [ "$$os" = "linux" ]; then \
 	  cp "$(ICON)" "$$stage/$(APP_NAME).png"; \

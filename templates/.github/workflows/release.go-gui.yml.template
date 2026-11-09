@@ -11,9 +11,9 @@ name: Release (GUI)
 # Trigger: push a `v*` tag (the release step pushes it right after the
 # `dev` -> `main` merge), or start the run by hand and name the tag.
 #
-# Two platforms ship the CLI only: linux/arm64 and windows/arm64 need
-# `fyne-cross` and a Docker cross-build, which is a separate change. The
-# release notes say so, so a missing window is documented rather than absent.
+# Two platforms need `fyne-cross`: linux/arm64 and windows/arm64 have no
+# cross toolchain on a stock runner, so `gui-cross` builds those windows inside
+# the fyne-cross image instead.
 #
 # Skipped is not passed: a run that never triggered or whose jobs were all
 # gated out published nothing, and no green badge means the archives are there.
@@ -94,28 +94,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # GUI: CGO on the target OS. The two arm64 targets are CLI-only until
-          # fyne-cross lands; ubuntu cannot link a window for them.
+          # GUI: CGO on the target OS. The two arm64 targets are built by
+          # `gui-cross` with fyne-cross, which carries the cross toolchain.
           - platform: linux-amd64
             runner: ubuntu-latest
             goos: linux
             goarch: amd64
             gui: true
-          - platform: linux-arm64
-            runner: ubuntu-latest
-            goos: linux
-            goarch: arm64
-            gui: false
           - platform: windows-amd64
             runner: windows-latest
             goos: windows
             goarch: amd64
             gui: true
-          - platform: windows-arm64
-            runner: ubuntu-latest
-            goos: windows
-            goarch: arm64
-            gui: false
           - platform: darwin-amd64
             runner: macos-15-intel
             goos: darwin
@@ -149,7 +139,6 @@ jobs:
           sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
 
       - name: Build the CLI + GUI archive
-        if: matrix.gui
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -159,15 +148,6 @@ jobs:
           PROVENANCE_COMMIT: ${{ needs.guard.outputs.commit }}
         run: make release-gui-bin
 
-      - name: Build the CLI-only archive
-        if: ${{ !matrix.gui }}
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          VERSION: ${{ needs.guard.outputs.tag }}
-          PROVENANCE_COMMIT: ${{ needs.guard.outputs.commit }}
-        run: make release-bin
-
       - name: Upload the archive
         uses: actions/upload-artifact@v4
         with:
@@ -175,6 +155,94 @@ jobs:
           path: <component-directory>/build/dist/*
           # A build that produced nothing must fail the job. An empty upload
           # that reports success publishes a release with a missing platform.
+          if-no-files-found: error
+
+  gui-cross:
+    # fyne-cross builds inside a Docker image that carries the target SDK, so a
+    # window for linux/arm64 or windows/arm64 can be linked on an amd64 Ubuntu
+    # runner. `-ldflags` does not reach that build reliably, so the version is
+    # injected through a generated init file instead.
+    name: Cross-build the window ${{ matrix.platform }}
+    needs: guard
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-arm64
+            runner: ubuntu-latest
+            target: linux
+            goos: linux
+            goarch: arm64
+          - platform: windows-arm64
+            runner: ubuntu-latest
+            target: windows
+            goos: windows
+            goarch: arm64
+    defaults:
+      run:
+        working-directory: <component-directory>
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: '<component-directory>/go.mod'
+          cache: true
+
+      - name: Install fyne-cross
+        run: go install github.com/fyne-io/fyne-cross@v1.6.3
+
+      - name: Prepare the package
+        # fyne-cross compiles the package itself, so both generated files must
+        # exist first: the icon //go:embed reads, and the version fyne-cross
+        # cannot receive through -ldflags. Both are gitignored, so
+        # vcs.modified stays false for the provenance check.
+        run: |
+          set -euo pipefail
+          make gui-icon
+          printf 'package main\n\nfunc init() { Version = "%s" }\n' "${{ needs.guard.outputs.tag }}" > cmd/<project-name>-gui/zz_version_generated.go
+
+      - name: Build the window
+        run: |
+          set -euo pipefail
+          "$(go env GOPATH)/bin/fyne-cross" ${{ matrix.target }} \
+            -arch ${{ matrix.goarch }} \
+            -name <project-name>-gui \
+            -app-id com.example.<project-name> \
+            -icon assets/logo.png \
+            -tags fyne \
+            ./cmd/<project-name>-gui
+
+      - name: Build and verify the archive
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.guard.outputs.tag }}
+          PROVENANCE_COMMIT: ${{ needs.guard.outputs.commit }}
+        run: |
+          set -euo pipefail
+          gui="$(find fyne-cross/bin -maxdepth 4 -type f -name '<project-name>-gui*' ! -name '*.tar.*' ! -name '*.zip' | head -1)"
+          if [ -z "$gui" ]; then
+            echo "::error::fyne-cross produced no binary under fyne-cross/bin"
+            exit 1
+          fi
+          GUI_BINARY="$gui" make release-gui-bin
+
+      - name: Remove the generated files
+        # They are gitignored, but leaving them behind in the checkout is how
+        # the next step in a reused workspace sees a stale version or icon.
+        if: always()
+        run: rm -f cmd/<project-name>-gui/zz_version_generated.go cmd/<project-name>-gui/icon.png
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: <component-directory>/build/dist/*
           if-no-files-found: error
 
   smoke:
@@ -231,7 +299,7 @@ jobs:
 
   publish:
     name: Publish the GitHub Release
-    needs: [guard, build, smoke]
+    needs: [guard, build, gui-cross, smoke]
     runs-on: ubuntu-latest
     permissions:
       # Only this job writes; the build jobs read the repository.
@@ -284,14 +352,13 @@ jobs:
           | | Platform | Asset |
           |:--:|---|---|
           | 🐧 | **Linux amd64** | `<project-name>_@VERSION@_linux_amd64.tar.gz` |
-          | 🐧 | **Linux arm64** (CLI only) | `<project-name>_@VERSION@_linux_arm64.tar.gz` |
+          | 🐧 | **Linux arm64** | `<project-name>_@VERSION@_linux_arm64.tar.gz` |
           | 🪟 | **Windows amd64** | `<project-name>_@VERSION@_windows_amd64.zip` |
-          | 🪟 | **Windows arm64** (CLI only) | `<project-name>_@VERSION@_windows_arm64.zip` |
+          | 🪟 | **Windows arm64** | `<project-name>_@VERSION@_windows_arm64.zip` |
           | 🍎 | **macOS amd64** | `<project-name>_@VERSION@_darwin_amd64.tar.gz` |
           | 🍎 | **macOS arm64** | `<project-name>_@VERSION@_darwin_arm64.tar.gz` |
 
-          The window (`<project-name>-gui`) is in the amd64 Linux, amd64 Windows and
-          both macOS archives. The two arm64 archives carry the CLI only.
+          Every archive carries the CLI and the window (`<project-name>-gui`).
 
           ## ✅ Verify
 
