@@ -151,6 +151,12 @@ only thing worth building from.
   archives and `checksums.txt` under the component's `build/dist/`. Run it
   before tagging — it is the same code path CI runs, so a local success means
   the tag will not fail halfway.
+- **Archive layout**: each archive carries one top-level folder named after the
+  archive without its extension (`<app>_<version>_<os>_<arch>/`). Extracting it
+  therefore creates that folder instead of scattering the binary, the installer
+  and the licenses into the directory the user ran the command in — which is
+  what makes the README's `cd <folder>` and `./add_to_path.sh` line up.
+  `release-bin` asserts the layout and fails the build when it is not met.
 - **In CI**: pushing a `v*` tag runs `.github/workflows/release.go.yml`, which
   builds the platform matrix, uploads the archives, writes `checksums.txt`, and
   creates the GitHub Release. A tag on a commit that is not on `main` is

@@ -200,6 +200,14 @@ jobs:
           | 🍎 | **macOS amd64** | `<project-name>_@VERSION@_darwin_amd64.tar.gz` |
           | 🍎 | **macOS arm64** | `<project-name>_@VERSION@_darwin_arm64.tar.gz` |
 
+          Each archive extracts into one folder named after it:
+
+          ```sh
+          tar -xzf <project-name>_@VERSION@_linux_amd64.tar.gz   # .zip on Windows
+          cd <project-name>_@VERSION@_linux_amd64
+          ./add_to_path.sh                                      # add_to_path.ps1 on Windows
+          ```
+
           ## ✅ Verify
 
           ```sh

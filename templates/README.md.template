@@ -86,13 +86,14 @@ needs it.>
 ## Install
 
 Download the archive for your platform from the [releases page](<github-repo-url>/releases),
-then run the installer it ships with:
+then run the installer it ships with. Every archive extracts into one folder
+named after it, so the files never land loose in your download directory:
 
 | Platform | Archive | Install |
 |---|---|---|
 | Linux | `*.tar.gz` | `tar -xzf <archive> && cd <folder> && ./add_to_path.sh` |
 | macOS | `*.tar.gz` | `tar -xzf <archive> && cd <folder> && ./add_to_path.sh` |
-| Windows | `*.zip` | `Expand-Archive <archive>` then `.\add_to_path.ps1` |
+| Windows | `*.zip` | `Expand-Archive <archive>; cd <folder>; .\add_to_path.ps1` |
 
 Verify the download before running it — the release ships a `checksums.txt`:
 

@@ -35,6 +35,10 @@ A CLI ships a binary, so it also ships a release pipeline:
 - `make release` builds the binary for every platform in `PLATFORMS` and
   packages one archive per platform, each carrying the binary, the README, the
   license, and the PATH installer.
+- Every archive extracts into a single top-level folder named after it
+  (`<app>_<version>_<os>_<arch>/`), so the download never scatters files into
+  the user's working directory. `release-bin` asserts the layout and fails when
+  it is not met.
 - `make release-bin GOOS=… GOARCH=…` builds and packages one platform — what
   the release workflow calls once per matrix entry.
 - `checksums.txt` is written next to the archives, so a user can verify a

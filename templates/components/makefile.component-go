@@ -28,6 +28,13 @@ check:
 #
 # Every platform is built from any host: CGO_ENABLED=0 makes the binary
 # static, so a Linux box produces the Windows and macOS binaries too.
+#
+# Each archive extracts into a single folder named after the archive without
+# its extension: `<app>_<version>_<os>_<arch>/`. A flat archive scatters the
+# binary, the installer and the licenses into the directory the user happened
+# to be in -- usually ~/Downloads -- and `add_to_path.sh` then adds that
+# directory to PATH instead of the extracted tool. `release-bin` asserts the
+# layout after packaging, so a regression fails the build instead of shipping.
 # ---------------------------------------------------------------------------
 
 # Name of the binary. Defaults to the directory name, which is right for a
@@ -92,26 +99,36 @@ release-bin: ## Build and package the binary for one platform (GOOS/GOARCH)
 	@set -eu; \
 	os="$(GOOS)"; arch="$(GOARCH)"; \
 	ext=""; [ "$$os" = "windows" ] && ext=".exe"; \
-	stage="$(BUILD_DIR)/stage/$${os}-$${arch}"; \
-	bin="$$stage/$(APP_NAME)$$ext"; \
-	mkdir -p "$$stage" "$(DIST_DIR)"; \
+	folder="$(APP_NAME)_$(VERSION)_$${os}_$${arch}"; \
+	stage_root="$(abspath $(BUILD_DIR)/stage)"; \
+	stage="$$stage_root/$$folder"; \
+	mkdir -p "$(abspath $(DIST_DIR))"; \
+	rm -rf "$$stage_root"; mkdir -p "$$stage"; \
 	echo "building $(APP_NAME) $(VERSION) for $${os}/$${arch}"; \
-	CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags "$(LDFLAGS)" -o "$$bin" $(MAIN_PACKAGE); \
-	if [ -n "$(APP_NAME_SHORT)" ]; then cp "$$bin" "$$stage/$(APP_NAME_SHORT)$$ext"; fi; \
+	CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -ldflags "$(LDFLAGS)" -o "$$stage/$(APP_NAME)$$ext" $(MAIN_PACKAGE); \
+	if [ -n "$(APP_NAME_SHORT)" ]; then cp "$$stage/$(APP_NAME)$$ext" "$$stage/$(APP_NAME_SHORT)$$ext"; fi; \
 	for f in $(RELEASE_FILES); do \
 	  if [ -f "$$f" ]; then cp "$$f" "$$stage/"; \
 	  else echo "ERROR: $$f is missing from the archive -- set RELEASE_FILES to the files it must carry" >&2; exit 1; fi; \
 	done; \
 	if [ "$$os" = "windows" ]; then \
 	  if [ -f "$(INSTALL_SCRIPT_WINDOWS)" ]; then cp "$(INSTALL_SCRIPT_WINDOWS)" "$$stage/"; fi; \
-	  archive="$(abspath $(DIST_DIR))/$(APP_NAME)_$(VERSION)_$${os}_$${arch}.zip"; \
+	  archive="$(abspath $(DIST_DIR))/$$folder.zip"; \
 	  rm -f "$$archive"; \
-	  (cd "$$stage" && zip -q -j "$$archive" ./*); \
+	  (cd "$$stage_root" && zip -q -r "$$archive" "$$folder"); \
+	  tops="$$(zip -sf "$$archive" | sed -n 's/^  \([^/]*\).*$$/\1/p' | sort -u)"; \
 	else \
 	  if [ -f "$(INSTALL_SCRIPT_UNIX)" ]; then cp "$(INSTALL_SCRIPT_UNIX)" "$$stage/"; fi; \
-	  archive="$(abspath $(DIST_DIR))/$(APP_NAME)_$(VERSION)_$${os}_$${arch}.tar.gz"; \
+	  archive="$(abspath $(DIST_DIR))/$$folder.tar.gz"; \
 	  rm -f "$$archive"; \
-	  tar -czf "$$archive" -C "$$stage" .; \
+	  tar -czf "$$archive" -C "$$stage_root" "$$folder"; \
+	  tops="$$(tar -tzf "$$archive" | sed 's|^\./||' | cut -d/ -f1 | sort -u)"; \
+	fi; \
+	if [ "$$tops" != "$$folder" ]; then \
+	  echo "ERROR: $$archive does not carry one top-level folder named $$folder" >&2; \
+	  echo "       entries found at the top level:" >&2; \
+	  printf '         %s\n' $$tops >&2; \
+	  exit 1; \
 	fi; \
 	echo "packaged $$archive"
 

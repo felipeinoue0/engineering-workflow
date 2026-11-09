@@ -143,7 +143,7 @@ The workflow follows a structured approach:
 | `.gitignore.template` | Comprehensive gitignore |
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
 | `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
-| `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline) |
+| `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline; each archive extracts into one folder named after it) |
 | `LICENSE.template` | Proprietary license by default — copy it to the project root and set the README's license name to match |
 | `LICENSE-MIT.template` | MIT license text, for projects that choose to open-source under MIT |
 | `LICENSE-APACHE.template` | Apache-2.0 license text, for projects that depend on Apache-2.0 libraries |

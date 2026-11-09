@@ -3316,6 +3316,130 @@ def check_go_component_ships_a_release_pipeline() -> list[str]:
     return failures
 
 
+def check_go_component_archives_one_folder() -> list[str]:
+    """Each archive must extract into a single top-level folder.
+
+    A flat archive (`zip -j`, `tar ... -C stage .`) scatters the binary, the
+    installer and the licenses into whatever directory the user ran the command
+    in -- usually `~/Downloads`. The shipped `add_to_path` installers then add
+    that directory to `PATH` instead of the extracted tool, and the README's
+    `cd <folder>` line fails. Both files read correctly on their own, so the
+    disagreement only shows up in the hands of a user who downloaded the
+    archive.
+
+    The recipe must therefore stage `<app>_<version>_<os>_<arch>/`, compress
+    that folder, and assert the archive carries exactly that one top-level
+    entry -- failing the build, not skipping, when it does not.
+    """
+    path = ROOT / "templates/components/makefile.component-go"
+    if not path.exists():
+        return ["templates/components/makefile.component-go: missing"]
+
+    text = path.read_text()
+    recipe = makefile_recipe(text, "release-bin")
+    if recipe is None:
+        return [
+            "templates/components/makefile.component-go: `release-bin` has no recipe — "
+            "nothing is packaged, so there is no archive to check"
+        ]
+
+    failures: list[str] = []
+
+    folder_lines = [line for line in recipe.splitlines() if re.search(r"\bfolder=", line)]
+    folder_line = folder_lines[0] if folder_lines else ""
+    if not folder_line:
+        failures.append(
+            "templates/components/makefile.component-go: `release-bin` does not name the "
+            "folder it stages — an archive built from a bare stage directory is flat"
+        )
+    else:
+        for token, label in (
+            ("$(APP_NAME)", "APP_NAME"),
+            ("$(VERSION)", "VERSION"),
+        ):
+            if token not in folder_line:
+                failures.append(
+                    f"templates/components/makefile.component-go: the staged folder name does "
+                    f"not use {label} — the folder and the archive basename must agree"
+                )
+        for token, label in (("os", "GOOS"), ("arch", "GOARCH")):
+            if not re.search(rf"\$\$?\{{?{token}\}}?", folder_line):
+                failures.append(
+                    f"templates/components/makefile.component-go: the staged folder name does "
+                    f"not use {label} — two platforms would extract into the same folder"
+                )
+
+    zip_lines = [
+        line
+        for line in recipe.splitlines()
+        if re.search(r"(?:^|[\s;&|(])zip\s", line) and "tops=" not in line
+    ]
+    if not zip_lines:
+        failures.append(
+            "templates/components/makefile.component-go: `release-bin` has no zip step — "
+            "the Windows archive is never built"
+        )
+    else:
+        for line in zip_lines:
+            if re.search(r"(?:^|\s)-j(?:\s|$)", line):
+                failures.append(
+                    "templates/components/makefile.component-go: `zip -j` flattens the "
+                    "archive (junk paths) — it must compress the folder, not its contents"
+                )
+            if not re.search(r"(?:^|\s)-{1,2}[a-zA-Z]*r", line):
+                failures.append(
+                    "templates/components/makefile.component-go: the zip step is not "
+                    "recursive — `zip -r` is what keeps the folder in the archive"
+                )
+
+    tar_lines = [
+        line
+        for line in recipe.splitlines()
+        if re.search(r"(?:^|[\s;&|(])tar\s", line) and "tops=" not in line
+    ]
+    if not tar_lines:
+        failures.append(
+            "templates/components/makefile.component-go: `release-bin` has no tar step — "
+            "the unix archive is never built"
+        )
+    else:
+        for line in tar_lines:
+            if not re.search(r"-{1,2}[a-zA-Z]*c", line):
+                failures.append(
+                    "templates/components/makefile.component-go: the tar step does not "
+                    "create an archive"
+                )
+            if "-C" not in line or "$$folder" not in line:
+                failures.append(
+                    "templates/components/makefile.component-go: the tar step must compress "
+                    "the folder (`-C <stage> \"$$folder\"`), not the stage directory's contents"
+                )
+
+    if "tar -t" not in recipe and "zip -sf" not in recipe and "unzip -Z1" not in recipe:
+        failures.append(
+            "templates/components/makefile.component-go: `release-bin` never lists the "
+            "archive it built — the layout is assumed, not verified"
+        )
+    if "exit 1" not in recipe or "tops" not in recipe:
+        failures.append(
+            "templates/components/makefile.component-go: `release-bin` has no failing "
+            "assertion on the archive's top-level entries — a flat archive would ship"
+        )
+
+    readme = ROOT / "templates/README.md.template"
+    if readme.exists():
+        readme_text = readme.read_text()
+        windows_row = next(
+            (line for line in readme_text.splitlines() if "Expand-Archive" in line), ""
+        )
+        if "cd <folder>" not in windows_row:
+            failures.append(
+                "templates/README.md.template: the Windows install row does not `cd <folder>` "
+                "— it tells the user to run the installer from the wrong directory"
+            )
+    return failures
+
+
 def check_readme_points_at_releases() -> list[str]:
     """The README template must link to the releases page where the binaries live.
 
@@ -3965,6 +4089,7 @@ CHECKS = [
 
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),
+    ("go component packages one top-level folder per archive", check_go_component_archives_one_folder),
     ("README points readers to Releases", check_readme_points_at_releases),
     ("branch gate enforces the documented branch model", check_branch_gate_enforces_documented_branch_model),
     ("Apache license template is complete", check_apache_license_template_is_complete),
