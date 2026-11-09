@@ -136,6 +136,7 @@ The workflow follows a structured approach:
 | `.github/workflows/ci.rust.yml.template` | Rust component CI (release-only) |
 | `.github/workflows/ci.mixed.yml.template` | Mixed components CI (release-only) |
 | `.github/workflows/release.go.yml.template` | Release workflow: publishes the platform matrix to a GitHub Release on a `v*` tag (checksums included) |
+| `.github/workflows/release.go-gui.yml.template` | Release workflow for a project with a Fyne window: the four native-runner targets link it there, `gui-cross` builds the two arm64 windows with `fyne-cross`, and `publish` waits on a Windows smoke test |
 | `.github/workflows/branch-gate.yml.template` | Branch gate: fails a pull request whose branch does not follow the model (feature branches to `dev`, `dev` to `main`) — a guard rail, not a lock |
 | `.github/CODEOWNERS.template` | Reviewer assignment rules |
 | `.github/ISSUE_TEMPLATE/*.template` | Bug report and feature request templates |
@@ -143,7 +144,11 @@ The workflow follows a structured approach:
 | `.gitignore.template` | Comprehensive gitignore |
 | `dependabot.yml.template` | Dependabot with dependency grouping, targeting `dev` |
 | `archetypes/*` | Starter folder archetypes (ai, api-backend, cli, game-multiplayer-text, game-single-player, mobile, web-frontend-only, web-full) |
-| `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline) |
+| `components/makefile.component-*` | Per-component Makefile stubs (the Go one also carries the multiplatform release pipeline; each archive extracts into one folder named after it) |
+| `go/internal/tools/winres/` | Windows resource generator and PE verifier (standard library only): icon, DPI-aware manifest and version block for every Go binary, generated on any host — called by the Go fragment's `release-bin` |
+| `go/internal/tools/icns/` | macOS `.icns` writer (standard library only) — no `iconutil`, so a darwin archive is produced on any host |
+| `go/cmd/app-gui/` | Fyne window entrypoint template: separate binary, embedded icon, `--version`/`--help` answered before a window opens |
+| `assets/logo.png` | The single icon source; Windows resources are generated from it, so no committed `.ico` can drift |
 | `LICENSE.template` | Proprietary license by default — copy it to the project root and set the README's license name to match |
 | `LICENSE-MIT.template` | MIT license text, for projects that choose to open-source under MIT |
 | `LICENSE-APACHE.template` | Apache-2.0 license text, for projects that depend on Apache-2.0 libraries |

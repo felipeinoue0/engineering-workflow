@@ -151,10 +151,36 @@ only thing worth building from.
   archives and `checksums.txt` under the component's `build/dist/`. Run it
   before tagging — it is the same code path CI runs, so a local success means
   the tag will not fail halfway.
+- **Archive layout**: each archive carries one top-level folder named after the
+  archive without its extension (`<app>_<version>_<os>_<arch>/`). Extracting it
+  therefore creates that folder instead of scattering the binary, the installer
+  and the licenses into the directory the user ran the command in — which is
+  what makes the README's `cd <folder>` and `./add_to_path.sh` line up.
+  `release-bin` asserts the layout and fails the build when it is not met.
+- **Windows resources**: Go has no icon/manifest/version flag — the only hook
+  is a `.syso` beside the package. `release-bin` runs
+  `internal/tools/winres` (copy `templates/go/internal/tools/winres`) to write
+  one from the single PNG at `assets/logo.png`, builds with it, removes it, and
+  fails when the finished `.exe` lacks the icon, manifest or version. Every
+  Windows binary gets it, the CLI included; `ICON=` (empty) is the explicit
+  opt-out, and a missing file is an error rather than a silent iconless build.
+- **The window is a second binary**: `make release-gui-bin` builds the CLI and
+  the Fyne window into one archive. The window is `cmd/<app>-gui` (copy
+  `templates/go/cmd/app-gui`), linked with CGO and, on Windows,
+  `-H windowsgui` — one binary cannot be both, because that flag removes the
+  console the CLI needs. It embeds the icon, answers `--version`/`--help`
+  before opening, and the archive carries a `.desktop` entry on Linux and an
+  `.icns` + `.app` on macOS (copy `templates/go/internal/tools/icns`; no
+  `iconutil`).
 - **In CI**: pushing a `v*` tag runs `.github/workflows/release.go.yml`, which
   builds the platform matrix, uploads the archives, writes `checksums.txt`, and
   creates the GitHub Release. A tag on a commit that is not on `main` is
   refused — the release workflow will not publish an unreleased commit.
+  A project with a window uses `release.go-gui.yml` **instead** (copy it from
+  `release.go-gui.yml.template`): the window is a CGO build, so the four targets
+  with a native runner link it there, and `gui-cross` builds the two arm64
+  windows with `fyne-cross` inside its Docker image. Its `publish` job waits on
+  a `windows-latest` smoke test that runs the CLI and loads the window.
 - **Tagging** (after the `dev` → `main` merge, never before):
   ```bash
   git fetch origin main
@@ -165,6 +191,13 @@ only thing worth building from.
   or whose jobs were all gated out, publishes nothing — the tag looks released
   and the download is missing. Check that the archives and `checksums.txt` are
   actually attached.
+- **Every archive is inspected before it can be published**: `verify-release`
+  runs last in `release-bin`/`release-gui-bin` and reads the finished
+  `.tar.gz`/`.zip` — one folder named after the archive, the binaries and files
+  the project promises, no unsafe or arch-suffixed member, each Windows exe's
+  subsystem/resources/machine. The release workflows pass the tagged commit as
+  `PROVENANCE_COMMIT`, so a binary built from another revision or a modified
+  tree fails instead of shipping.
 - A project that ships no binary skips this whole section.
 
 ### Screenshots (for the README)

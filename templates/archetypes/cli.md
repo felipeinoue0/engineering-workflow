@@ -35,13 +35,37 @@ A CLI ships a binary, so it also ships a release pipeline:
 - `make release` builds the binary for every platform in `PLATFORMS` and
   packages one archive per platform, each carrying the binary, the README, the
   license, and the PATH installer.
+- Every archive extracts into a single top-level folder named after it
+  (`<app>_<version>_<os>_<arch>/`), so the download never scatters files into
+  the user's working directory. `release-bin` asserts the layout and fails when
+  it is not met.
+- Every Windows binary is built with a resource object generated from
+  `assets/logo.png`: icon, per-monitor DPI manifest and version block. Copy
+  `templates/go/internal/tools/winres` to `internal/tools/winres`;
+  `release-bin` writes the `.syso`, builds with it, verifies the finished
+  `.exe`, and removes it. `ICON=` (empty) opts out.
+- A project with a window ships **two** binaries: `release-gui-bin` builds the
+  CLI and the Fyne app from `cmd/<app>-gui` (copy
+  `templates/go/cmd/app-gui`) into one archive. The window is linked with CGO
+  and, on Windows, `-H windowsgui`, which is why it cannot be the CLI binary.
+  Its archive also carries a `.desktop` entry (Linux) and an `.icns` + `.app`
+  (macOS, via `templates/go/internal/tools/icns`, no `iconutil`).
 - `make release-bin GOOS=… GOARCH=…` builds and packages one platform — what
   the release workflow calls once per matrix entry.
 - `checksums.txt` is written next to the archives, so a user can verify a
   download.
+- Every archive is inspected by `winres -verify-archives` as the last step of
+  `release-bin`/`release-gui-bin`: layout, names, unsafe members, the PE inside
+  each Windows archive, and — when `PROVENANCE_COMMIT` is set, as both release
+  workflows do — the revision and `vcs.modified=false`. The tool is required;
+  `ICON=` only skips the resources, not the verification.
 - `templates/.github/workflows/release.go.yml.template` publishes the archives
   to a GitHub Release when a `v*` tag is pushed. Use `<component-directory>` =
-  `.` for a single-component CLI.
+  `.` for a single-component CLI. A project with a window copies
+  `release.go-gui.yml.template` instead: the four targets with a native runner
+  link the window there, `gui-cross` builds the two arm64 windows with
+  `fyne-cross`, and a `windows-latest` smoke job runs the CLI and loads the
+  window before anything is published.
 - The README's `## Repository` section links to the releases page, and the
   optional `## Install` section explains the download, the installer, and the
   checksum verification.

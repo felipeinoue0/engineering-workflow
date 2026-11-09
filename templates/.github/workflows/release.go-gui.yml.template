@@ -1,0 +1,443 @@
+name: Release (GUI)
+
+# Publishes the distributable archives for a project that ships a Fyne window.
+#
+# Use this workflow instead of release.go.yml when the project has a
+# cmd/<name>-gui package: a window is a CGO build, so it has to be compiled on a
+# runner of the target OS. The CLI workflow cross-compiles all six platforms on
+# ubuntu-latest with CGO_ENABLED=0, which cannot produce a window at all — it
+# would publish six console archives and look successful.
+#
+# Trigger: push a `v*` tag (the release step pushes it right after the
+# `dev` -> `main` merge), or start the run by hand and name the tag.
+#
+# Two platforms need `fyne-cross`: linux/arm64 and windows/arm64 have no
+# cross toolchain on a stock runner, so `gui-cross` builds those windows inside
+# the fyne-cross image instead.
+#
+# Skipped is not passed: a run that never triggered or whose jobs were all
+# gated out published nothing, and no green badge means the archives are there.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish (e.g. v1.2.3)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  # A release must not be cancelled half way: a cancelled run leaves a tag
+  # with no assets, and the next person re-runs it by hand.
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Verify the tag ships a released commit
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      commit: ${{ steps.resolve.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the tag and check it is on main
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+
+          if ! git rev-parse --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "::error::tag ${tag} does not exist in this repository"
+            exit 1
+          fi
+
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          fi
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            echo "::error::could not resolve origin/main — this template assumes the default branch is named 'main'"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$(git rev-list -n 1 "${tag}")" origin/main; then
+            echo "::error::tag ${tag} does not point at a commit on main — a release ships a released commit, not a side branch"
+            exit 1
+          fi
+
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-list -n 1 "${tag}")" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: guard
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      # One platform failing must not cancel the others: the release then
+      # publishes the platforms that did build, and the missing one is visible
+      # in the notes instead of silently absent.
+      fail-fast: false
+      matrix:
+        include:
+          # GUI: CGO on the target OS. The two arm64 targets are built by
+          # `gui-cross` with fyne-cross, which carries the cross toolchain.
+          - platform: linux-amd64
+            runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            gui: true
+          - platform: windows-amd64
+            runner: windows-latest
+            goos: windows
+            goarch: amd64
+            gui: true
+          - platform: darwin-amd64
+            runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            gui: true
+          - platform: darwin-arm64
+            runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            gui: true
+    defaults:
+      run:
+        working-directory: <component-directory>
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # `go-version-file` keeps the release on the same toolchain as the
+          # project. Pin the version in go.mod, not in two places.
+          go-version-file: '<component-directory>/go.mod'
+          cache: true
+
+      - name: Install the GUI build dependencies
+        # Fyne links against X11 and Wayland on Linux. The runner image has the
+        # runtime libraries but not the headers the cgo build needs.
+        if: matrix.gui && matrix.goos == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+
+      - name: Build the CLI + GUI archive
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.guard.outputs.tag }}
+          # Every binary must report this revision and vcs.modified=false;
+          # `verify-release` fails the build otherwise.
+          PROVENANCE_COMMIT: ${{ needs.guard.outputs.commit }}
+        run: make release-gui-bin
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: <component-directory>/build/dist/*
+          # A build that produced nothing must fail the job. An empty upload
+          # that reports success publishes a release with a missing platform.
+          if-no-files-found: error
+
+  gui-cross:
+    # fyne-cross builds inside a Docker image that carries the target SDK, so a
+    # window for linux/arm64 or windows/arm64 can be linked on an amd64 Ubuntu
+    # runner. `-ldflags` does not reach that build reliably, so the version is
+    # injected through a generated init file instead.
+    name: Cross-build the window ${{ matrix.platform }}
+    needs: guard
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-arm64
+            runner: ubuntu-latest
+            target: linux
+            goos: linux
+            goarch: arm64
+          - platform: windows-arm64
+            runner: ubuntu-latest
+            target: windows
+            goos: windows
+            goarch: arm64
+    defaults:
+      run:
+        working-directory: <component-directory>
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: '<component-directory>/go.mod'
+          cache: true
+
+      - name: Install fyne-cross
+        run: go install github.com/fyne-io/fyne-cross@v1.6.3
+
+      - name: Prepare the package
+        # fyne-cross compiles the package itself, so both generated files must
+        # exist first: the icon //go:embed reads, and the version fyne-cross
+        # cannot receive through -ldflags. Both are gitignored, so
+        # vcs.modified stays false for the provenance check.
+        run: |
+          set -euo pipefail
+          make gui-icon
+          printf 'package main\n\nfunc init() { Version = "%s" }\n' "${{ needs.guard.outputs.tag }}" > cmd/<project-name>-gui/zz_version_generated.go
+
+      - name: Build the window
+        run: |
+          set -euo pipefail
+          "$(go env GOPATH)/bin/fyne-cross" ${{ matrix.target }} \
+            -arch ${{ matrix.goarch }} \
+            -name <project-name>-gui \
+            -app-id com.example.<project-name> \
+            -icon assets/logo.png \
+            -tags fyne \
+            ./cmd/<project-name>-gui
+
+      - name: Build and verify the archive
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.guard.outputs.tag }}
+          PROVENANCE_COMMIT: ${{ needs.guard.outputs.commit }}
+        run: |
+          set -euo pipefail
+          gui="$(find fyne-cross/bin -maxdepth 4 -type f -name '<project-name>-gui*' ! -name '*.tar.*' ! -name '*.zip' | head -1)"
+          if [ -z "$gui" ]; then
+            echo "::error::fyne-cross produced no binary under fyne-cross/bin"
+            exit 1
+          fi
+          GUI_BINARY="$gui" make release-gui-bin
+
+      - name: Remove the generated files
+        # They are gitignored, but leaving them behind in the checkout is how
+        # the next step in a reused workspace sees a stale version or icon.
+        if: always()
+        run: rm -f cmd/<project-name>-gui/zz_version_generated.go cmd/<project-name>-gui/icon.png
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: <component-directory>/build/dist/*
+          if-no-files-found: error
+
+  smoke:
+    name: Windows smoke test
+    # A window that will not start on Windows is the failure this workflow
+    # exists to catch, and it cannot be seen from the build: the exe can be a
+    # console program, or miss a DLL the loader needs. Run it.
+    #
+    # The names below must match the project's `APP_NAME` and `GUI_NAME` — for a
+    # single-component CLI built at the repository root, `APP_NAME` defaults to
+    # the directory name and the GUI is `<APP_NAME>-gui`.
+    needs: [guard, build]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download the Windows archive
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows-amd64
+          path: smoke
+
+      - name: Run the binaries a user downloads
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.guard.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $zip = Get-ChildItem smoke -Recurse -Filter '*.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'the Windows archive is missing from the artifact' }
+
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath smoke\extracted -Force
+          # The archive carries one folder named after it; find the binaries
+          # instead of guessing that folder's name.
+          $exe = Get-ChildItem smoke\extracted -Recurse -Filter '<project-name>.exe' | Select-Object -First 1
+          $gui = Get-ChildItem smoke\extracted -Recurse -Filter '<project-name>-gui.exe' | Select-Object -First 1
+
+          if (-not $exe) { throw '<project-name>.exe is missing from the archive' }
+          if (-not $gui) { throw '<project-name>-gui.exe is missing from the archive' }
+
+          $reported = (& $exe.FullName --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "<project-name>.exe --version exited $LASTEXITCODE" }
+          if (-not $reported.Contains($env:VERSION)) {
+            throw "<project-name>.exe --version printed '$reported', expected $env:VERSION"
+          }
+
+          # --help exits before a window opens, so this loads the GUI binary
+          # and the libraries it needs without a desktop session.
+          & $gui.FullName --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "<project-name>-gui.exe --help exited $LASTEXITCODE" }
+
+          Write-Host "smoke ok: $reported"
+
+  publish:
+    name: Publish the GitHub Release
+    needs: [guard, build, gui-cross, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      # Only this job writes; the build jobs read the repository.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: build/dist
+          merge-multiple: true
+
+      - name: Flatten into one asset directory
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          find build/dist -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.apk' \) -exec cp -v {} assets/ \;
+          echo "collected $(find assets -maxdepth 1 -type f | wc -l) archives"
+
+      - name: Write checksums.txt
+        run: |
+          set -euo pipefail
+          cd assets
+          mapfile -t archives < <(find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.apk' \) -printf '%f\n' | sort)
+          if [ "${#archives[@]}" -lt 1 ]; then
+            echo "::error::no archives found to publish"
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > checksums.txt
+          cat checksums.txt
+
+      - name: Compose the release description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.guard.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          cat > header.md <<'EOF'
+          ## 📦 <project-name> @VERSION@
+
+          Built from `@COMMIT@` · [workflow run](@RUN@)
+
+          ## 📦 Download
+
+          | | Platform | Asset |
+          |:--:|---|---|
+          | 🐧 | **Linux amd64** | `<project-name>_@VERSION@_linux_amd64.tar.gz` |
+          | 🐧 | **Linux arm64** | `<project-name>_@VERSION@_linux_arm64.tar.gz` |
+          | 🪟 | **Windows amd64** | `<project-name>_@VERSION@_windows_amd64.zip` |
+          | 🪟 | **Windows arm64** | `<project-name>_@VERSION@_windows_arm64.zip` |
+          | 🍎 | **macOS amd64** | `<project-name>_@VERSION@_darwin_amd64.tar.gz` |
+          | 🍎 | **macOS arm64** | `<project-name>_@VERSION@_darwin_arm64.tar.gz` |
+
+          Every archive carries the CLI and the window (`<project-name>-gui`).
+
+          ## ✅ Verify
+
+          ```sh
+          sha256sum -c checksums.txt        # macOS: shasum -a 256 -c checksums.txt
+          ```
+
+          ## ⚠️ What this build does not do
+
+          - See the project README for known limitations and verification status.
+
+          <details>
+          <summary>🧾 Every change</summary>
+
+          EOF
+
+          sed -i "s|@VERSION@|$VERSION|g; s|@COMMIT@|$COMMIT|g; s|@RUN@|$RUN_URL|g" header.md
+
+          if grep -nE '@[A-Z_]+@' header.md; then
+            echo "::error::header.md still carries an unsubstituted placeholder"
+            exit 1
+          fi
+
+          set +e
+          stray="$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' header.md | grep -vxF -e "$VERSION")"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ] && [ -n "$stray" ]; then
+            echo "::error::a release version is typed into the header: $(printf '%s\n' "$stray" | sort -u | tr '\n' ' ')— use @VERSION@"
+            exit 1
+          fi
+
+          if ./scripts/release-notes.sh "$REPO" "$VERSION" "$COMMIT" > changes.md 2>release-notes.err; then
+            :
+          else
+            echo "::warning::release-notes.sh failed; shipping the curated header only"
+            sed 's/^/  /' release-notes.err >&2
+            printf '_Automatic release notes were unavailable for %s. See the full commit list:\n%s/commits/%s_\n' \
+              "$VERSION" "$GITHUB_SERVER_URL/$REPO" "$COMMIT" > changes.md
+          fi
+
+          { cat header.md; cat changes.md; printf '\n</details>\n'; } > release-notes.md
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.guard.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd assets
+          mapfile -t files < <(find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.apk' \) -printf '%f\n' | sort)
+          files+=(checksums.txt)
+          echo "uploading ${#files[@]} assets"
+
+          state=""
+          if release_json="$(gh release view "$TAG" --json isDraft 2>&1)"; then
+            if is_draft="$(printf '%s\n' "$release_json" | jq -r '.isDraft')"; then
+              if [ "$is_draft" = "true" ]; then
+                state="true"
+              elif [ "$is_draft" = "false" ]; then
+                state="false"
+              fi
+            fi
+          fi
+          case "$state" in
+            true)
+              echo "draft $TAG exists — updating description and assets"
+              gh release edit "$TAG" --title "$TAG" --notes-file ../release-notes.md --draft
+              gh release upload "$TAG" "${files[@]}" --clobber
+              ;;
+            false)
+              echo "::error::release $TAG is already published — refusing to touch it"
+              exit 1
+              ;;
+            *)
+              gh release create "$TAG" \
+                --verify-tag \
+                --title "$TAG" \
+                --notes-file ../release-notes.md \
+                "${files[@]}"
+              ;;
+          esac
