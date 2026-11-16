@@ -144,7 +144,7 @@ Full contract: `docs/openapi.yaml` (or `docs/api.md`).
 
 - <runtime and version, e.g. Go 1.22 / Node 20 / Docker>
 - `make` (all commands below are Make targets)
-- OpenCode — see `AGENTS.md`; upgrade it with `make opencode-upgrade`
+- Nothing for the AI agents: opencode, Claude Code and Codex are installed in the dev image. `make opencode-auto`, `make claude-auto` or `make codex-auto` starts one (drop `-auto` to have it ask before each action); it asks for its login once and keeps it in a Docker volume. `make <agent>-upgrade` (or `agents-upgrade`) moves an agent to its latest release, and `make doctor` checks Docker, the image and every login at once
 
 > **Demo, on any OS**: `docker compose up` starts the project with **no host
 > prerequisites beyond Docker** — no Make, no Python, no opencode. Every value
@@ -158,10 +158,10 @@ are the POSIX interface; native Windows has an equivalent Python launcher.
 
 | Platform | Recommended command | In-container AI agent |
 |---|---|---|
-| **Linux** | `make dev-up` | ✅ `make opencode` |
-| **macOS** | `make dev-up` | ➖ run `opencode` on the host |
-| **Windows + WSL2** | `make dev-up` (inside WSL2) | ✅ `make opencode` |
-| **Windows native** | `python scripts/dev-up.py dev-up` | ➖ run `opencode` on the host |
+| **Linux** | `make dev-up` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **macOS** | `make dev-up` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **Windows + WSL2** | `make dev-up` (inside WSL2) | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **Windows native** | `python scripts/dev-up.py dev-up` | ✅ `python scripts/dev-up.py opencode-auto` (or `claude-auto`, `codex-auto`) |
 
 `make` is the recommended interface on POSIX hosts; the Python launcher exists
 because native Windows has no POSIX shell. Both read the same Compose files as
@@ -174,10 +174,10 @@ because native Windows has no POSIX shell. Both read the same Compose files as
 | `make` | ✅ | ✅ | ✅ | ❌ (use Python) |
 | Python 3.10+ | optional | optional | optional | ✅ (launcher) |
 
-> **The in-container AI agent needs a Linux `opencode` binary.** A macOS or
-> Windows binary cannot execute inside the Linux container, so on those
-> platforms run `opencode` on the host against the running stack instead. WSL2
-> is the one way to get the agent inside the container on Windows.
+> **The AI agents live in the dev image**, so they run the same from every
+> platform. Each asks for its login on first run — paste an API key or sign in —
+> and keeps it in a Docker volume: you sign in once per project, and `dev-up`,
+> `dev-restart` and `dev-build` keep you signed in. `make reset` signs you out.
 
 #### Windows — native (PowerShell)
 
@@ -190,8 +190,7 @@ because native Windows has no POSIX shell. Both read the same Compose files as
 
 #### Windows — WSL2
 
-WSL2 is a real Linux environment, so every `make` command works there — and
-because the host binary is Linux, `make opencode` works too. Clone into `~/`
+WSL2 is a real Linux environment, so every `make` command works there. Clone into `~/`
 rather than `/mnt/c` for reliable file watching and much faster hot reload.
 
 ### Quick start

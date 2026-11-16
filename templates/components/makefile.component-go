@@ -17,6 +17,32 @@ check:
 	go test ./...; \
 	go build ./...
 
+# Two more gates, outside `check` because each needs something `check` must not
+# assume: the race detector needs cgo (a C compiler), the vulnerability scan
+# needs the network. Both refuse loudly instead of skipping — a race gate that
+# did not run is not a pass. Run them before a release and on release PRs.
+.PHONY: race vuln
+race: ## Run the tests under the race detector (needs cgo and a C compiler)
+	@if ! command -v go >/dev/null 2>&1; then \
+		echo "ERROR: go is not installed -- the race tests did not run." >&2; \
+		exit 1; \
+	fi; \
+	if ! command -v "$$(go env CC)" >/dev/null 2>&1; then \
+		echo "ERROR: the race detector needs cgo, and cgo needs a C compiler ($$(go env CC) is not installed) -- the race tests did not run." >&2; \
+		exit 1; \
+	fi; \
+	CGO_ENABLED=1 go test -race ./...
+
+# Pinned, like every tool a gate runs: `@latest` is a different scanner on
+# every run, so a red result cannot be reproduced and a green one means nothing.
+GOVULNCHECK_VERSION ?= v1.9.0
+vuln: ## Scan for reachable dependency vulnerabilities (needs network)
+	@if ! command -v go >/dev/null 2>&1; then \
+		echo "ERROR: go is not installed -- the scan did not run, so nothing is verified." >&2; \
+		exit 1; \
+	fi; \
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 # ---------------------------------------------------------------------------
 # Release packaging
 #

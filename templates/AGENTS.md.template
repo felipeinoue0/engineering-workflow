@@ -116,12 +116,12 @@ python scripts/dev-up.py dev-up      # or: .\scripts\dev-up.ps1 dev-up
 
 Rules that differ per platform:
 
-- **Starting the project never requires opencode.** The agent layer is optional
-  so `dev-up` works everywhere. Only the agent-specific targets need it.
-- **The in-container agent needs a *Linux* opencode binary.** The entry points
-  check the binary's ELF magic and, on a macOS/Windows install, simply omit the
-  agent overlay rather than mounting a binary that cannot execute. Run
-  `opencode` on the host there.
+- **Starting the project never requires an agent.** `dev-up` works everywhere;
+  the agents are only what the agent targets run.
+- **The agents run on every host OS.** opencode, Claude Code and Codex are
+  installed in the dev image, so nothing depends on a host install — a macOS or
+  Windows host runs `make claude-auto` (or `python scripts/dev-up.py
+  claude-auto`) the same way Linux does.
 - **Line endings are pinned LF** by `.gitattributes`, because the bind-mounted
   scripts are parsed by bash inside the Linux container. A Windows checkout with
   `core.autocrlf=true` otherwise fails with `/bin/bash^M: bad interpreter`.
@@ -140,6 +140,14 @@ component's checks on their own. Prefer `check` over listing commands
 separately: agents follow whatever `check` runs, so a check missing from it is
 a check nobody performs. Add every new check to the relevant component's
 `Makefile` or the top-level orchestration.
+
+Two gates stay outside `check` because each needs something `check` cannot
+assume, and both refuse loudly rather than skip: a Go component's `make race`
+(the race detector needs a C compiler) and `make vuln` (govulncheck needs the
+network). Run them before a release.
+
+`make setup` creates `.env` from `.env.example` the first time (mode 600) and
+never overwrites it afterwards.
 
 ### Releases (when the project ships a binary)
 
@@ -219,23 +227,53 @@ changes.
 
 ## Runtime Environment
 
-The AI agent (opencode) runs at the workspace root. A container is optional, not assumed.
+The AI agent runs at the workspace root — inside the dev sandbox by default, or
+on the host. Any of the supported agents works; none of the rules below depend
+on which one.
 
-Install OpenCode and GitHub CLI as needed for your environment.
+### Agents and terminals
 
-### OpenCode lifecycle (host owns the binary)
+| Agent | Reads | Sandbox target | Auto mode |
+|---|---|---|---|
+| opencode | `AGENTS.md`, `opencode.json`, `.opencode/` | `make opencode` | `make opencode-auto` — `--auto`; `opencode.json` deny rules still apply |
+| Claude Code | `CLAUDE.md` (imports this file and the instructions), `.claude/settings.json` | `make claude` | `make claude-auto` — `--dangerously-skip-permissions`: no prompts, the container is the boundary; `.env` Read/Edit deny rules still apply |
+| Codex | `AGENTS.md` | `make codex` | `make codex-auto` — no approval prompts, **and no file deny list** |
 
-The dev sandbox does not install opencode itself — it bind-mounts the host
-binary read-only (`~/.opencode/bin/opencode → /usr/local/bin/opencode:ro`).
-Two consequences:
+- **Every agent follows the same instruction files**, whichever one you run:
+  `.opencode/instructions/workflow.md`, `testing.md` and `memory.md`, and the
+  skills under `.agents/skills/` (mirrored in `.claude/skills/`). opencode loads them through
+  `opencode.json`, Claude Code through the imports in `CLAUDE.md`; any other
+  agent must read them at the start of a session. `.opencode/` is where they
+  live, not a statement about which agent runs.
+- **Sign in once per project.** Each agent asks for its login on first run —
+  paste an API key or sign in with an account — and writes it to its own state
+  directory, which is a named Docker volume (`docker-compose.yml`). It survives
+  `dev-up`, `dev-restart` and `dev-build`; only `make reset` (`down --volumes`)
+  signs you out. Nothing is mounted from the host and no key passes through a
+  compose variable, so a project's logins are isolated from the host's and from
+  every other project's.
+- **Codex runs without its own sandbox in the container.** Its sandbox
+  (bubblewrap) cannot create a namespace inside an unprivileged container, so
+  `make codex` passes `--sandbox danger-full-access` and the container is the
+  boundary. `make codex-auto` also skips the approval prompts. Codex has no
+  file deny list, so in that mode nothing stops it reading `.env`.
+- **Upgrading an agent is one command**: `make claude-upgrade` (or
+  `opencode-upgrade`, `codex-upgrade`, or `agents-upgrade` for all three) looks
+  up the vendor's latest release, rewrites the pin in the `Dockerfile`
+  (`CLAUDE_CODE_VERSION` and friends), rebuilds, and re-creates a running
+  sandbox. Logins are kept. `AGENT_VERSION=X.Y.Z` pins an exact version instead.
+  Commit the pin change, so the whole project moves together. `make
+  agents-version` shows what the sandbox runs next to the latest releases.
+  Drop an agent the project does not use from `SANDBOX_AGENTS`.
+- **A stale image is refused, not run.** `dev-up` does not rebuild, so the image
+  carries a hash of the files it was built from (`IMAGE_INPUTS`: the Dockerfile
+  and every file it COPYs). After an edit, `dev-up` and the agent targets stop
+  and name `make dev-build`. Add a file to `IMAGE_INPUTS` (and to the launcher's
+  list) when you add a `COPY`.
+- **`make doctor`** checks Docker, the image, the GitHub token, the sandbox and
+  every agent's login in one go, and names the fix for anything that fails.
 
-- Upgrading opencode must happen **on the host**, not inside the container.
-  `make opencode-upgrade` does it (and `make opencode-version` prints the
-  current version). If that command is missing, install from
-  <https://opencode.ai/install>.
-- A *file* bind mount pins the inode, so a sandbox that is already running keeps
-  the old binary after an upgrade until it restarts. `make opencode-upgrade`
-  restarts a running `dev` container for you.
+Install the GitHub CLI on the host; the sandbox forwards its token.
 
 ### What the agent CAN do
 
@@ -466,7 +504,7 @@ tool it cannot reach; keep the two in sync.
 ### Skills
 
 - Load relevant skills when working on specific domains (e.g., API design, Docker, GitHub workflow)
-- `github-workflow` ships in `.opencode/skills/github-workflow/SKILL.md` — the command cookbook for git, issues, and PRs. `workflow.md` remains the policy authority; the skill is the quick reference.
+- `github-workflow` ships in `.agents/skills/github-workflow/SKILL.md` (Codex) and, byte for byte, `.claude/skills/github-workflow/SKILL.md` (Claude Code and opencode) — edit the first, copy it to the second — the command cookbook for git, issues, and PRs. `workflow.md` remains the policy authority; the skill is the quick reference.
 
 ### Session Memory (4-tier)
 

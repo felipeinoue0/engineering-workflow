@@ -32,6 +32,42 @@ A gate is only worth having if it can fail.
   green run that lists such packages is green for the packages that ran; say
   which ones did not.
 
+### Proving a change
+
+Learned the hard way across several projects built from this workflow; each
+rule below is a defect that shipped at least once.
+
+- **Reproduce the premise before implementing.** An issue's claim ("format X
+  has a header", "tool Y supports platform Z") can be wrong. Check it first —
+  a throwaway test or command — and say on the issue what you found.
+- **Put the bug back.** A new regression test is only proven when it fails
+  with the fix reverted and passes with it restored. A test written after the
+  fix and never seen failing may be testing nothing.
+- **Test through the path the user takes.** A test that calls a handler or
+  widget method directly proves the handler, not the wiring: it passes when the
+  click, route or flag that should reach it is broken. Drive the real entry
+  point (the event, the HTTP route, the CLI through a pty).
+- **A fake proves rules, not schema.** An in-memory repository cannot see SQL,
+  a column the struct cannot hold, or a missing migration. Pair it with a test
+  against the real database (see "Destructive tests must assert the target
+  database").
+- **Prove build-time behaviour on the artifact.** A linker flag that names a
+  missing symbol (`-X pkg.Var=…`), an embedded resource, a version stamp — a unit
+  test cannot see any of them. Inspect the built binary (`go version -m`,
+  `--version`, the archive listing).
+- **A test's completion signal must be the last thing the work does.** Waiting
+  on a flag the work clears *before* it finishes lets the test tear down under a
+  goroutine that is still running, and the failure is reported against the next
+  test.
+- **A workflow edit is unverified until a run executes it.** A feature PR never
+  parses a workflow that triggers only on release PRs or tags. Lint it
+  (`actionlint`) and dispatch it (`workflow_dispatch`) before calling it done.
+- **Say what you checked.** "The port answers" is not "the service can use this
+  database"; "it builds" is not "it runs". State the exact command and what it
+  showed, and name what you did not check.
+- **Grep for the old wording after a fix.** A comment or doc describing the old
+  behaviour outlives the code; no compiler or test reads prose.
+
 ### Prerequisites / Services
 
 - If integration tests require local services (e.g., Postgres, Redis, message queues), start them before running the full suite (e.g., `docker compose up -d`).

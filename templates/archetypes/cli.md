@@ -24,7 +24,7 @@ archives are built and then the root's guard fails on top of them.
 So when you copy the fragment in, delete the root template's `check:`,
 `check-self:`, and `release:` targets — the fragment brings its own. Keep the
 root targets you need from `templates/Makefile.template` (help, dev-up,
-screenshots, opencode-upgrade) alongside it. If `COMPONENTS` names the root and
+screenshots, the agent targets) alongside it. If `COMPONENTS` names the root and
 no `check:` target is left, `make check` fails loudly rather than reporting a
 green run that checked nothing.
 

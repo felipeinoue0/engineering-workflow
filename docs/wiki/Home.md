@@ -1,6 +1,6 @@
 # 🧭 Engineering Workflow
 
-**Reusable AI-agent development workflow for OpenCode.**
+**Reusable AI-agent development workflow for opencode, Claude Code and Codex.**
 
 Configure any project with a proven 6-phase methodology, starter templates, and reference agent definitions.
 

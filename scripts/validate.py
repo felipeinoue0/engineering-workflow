@@ -21,9 +21,11 @@ import re
 import subprocess
 import shlex
 import shutil
+import socket
 import sys
 import os
 import glob
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -154,7 +156,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/ISSUE_TEMPLATE/bug_report.md.template": ["<your-github-username>"],
     "templates/.github/ISSUE_TEMPLATE/feature_request.md.template": ["<your-github-username>"],
     "templates/dependabot.yml.template": ["<backend-directory>", "<frontend-directory>"],
-    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>", "<start-marker>"],
+    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>", "<start-marker>", "<host-port>"],
     "templates/docker-compose.yml.template": ["<project-name>", "<host-port>", "<container-port>", "<version>", "<db-user>", "<db-password>", "<db-name>", "<db-host-port>", "<redis-host-port>"],
     "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
     "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
@@ -162,7 +164,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.opencode/agents/tester.md.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.opencode/instructions/testing.md.template": ["<backend-test-command>", "<frontend-test-command>"],
     "templates/.opencode/instructions/workflow.md.template": ["<your-github-username>", "<issue-number>"],
-    "templates/.opencode/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
+    "templates/.agents/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
+    "templates/.claude/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
     "templates/.github/workflows/ci.node.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.go.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
@@ -192,6 +195,10 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
 # positional, not a value specific to a project.
 GENERIC_TEMPLATES = {
     "templates/.gitignore.template",
+    "templates/CLAUDE.md.template",
+    "templates/scripts/agents-pin.py.template",
+    "templates/scripts/agents-status.sh.template",
+    "templates/.claude/settings.json.template",
     "templates/.gitattributes.template",
     "templates/.opencode/.gitignore",
     "templates/.opencode/agents/build.md.template",
@@ -316,9 +323,9 @@ def discover_instruction_pairs() -> dict[str, str]:
         pairs[path.relative_to(ROOT).as_posix()] = (
             f"templates/.opencode/instructions/{path.stem}.md.template"
         )
-    for path in sorted(ROOT.glob(".opencode/skills/*/SKILL.md")):
+    for path in sorted(ROOT.glob(".agents/skills/*/SKILL.md")):
         name = path.parent.name
-        pairs[path.relative_to(ROOT).as_posix()] = f"templates/.opencode/skills/{name}/SKILL.md.template"
+        pairs[path.relative_to(ROOT).as_posix()] = f"templates/.agents/skills/{name}/SKILL.md.template"
     return pairs
 
 
@@ -1373,15 +1380,31 @@ def check_compose_optional_blocks_are_valid() -> list[str]:
 
     # The named volume the db service mounts has to be declared, or the service
     # starts on an anonymous volume and the data is gone with the container.
-    volumes = block_after("# volumes:")
-    if not volumes:
-        failures.append(f"{rel}: no commented `# volumes:` block found")
-    elif "pgdata:" not in "\n".join(volumes):
+    # The top-level `volumes:` block is live (the agents' state volumes), so
+    # pgdata ships there as a commented entry, ready to uncomment.
+    volumes = _top_level_block(text, "volumes")
+    if volumes is None:
+        failures.append(f"{rel}: no top-level `volumes:` block found")
+    elif not any(re.fullmatch(r"#\s*pgdata:", line.strip()) for line in volumes):
         failures.append(
-            f"{rel}: commented volumes block does not declare `pgdata` — "
+            f"{rel}: the volumes block does not carry a commented `pgdata:` — "
             f"the db service mounts it, and an undeclared named volume is dropped"
         )
     return failures
+
+
+def _top_level_block(text: str, key: str) -> list[str] | None:
+    """The lines under a top-level YAML key, up to the next top-level key."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == f"{key}:"), None)
+    if start is None:
+        return None
+    block: list[str] = []
+    for line in lines[start + 1:]:
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        block.append(line)
+    return block
 
 
 def check_dockerfile_args_in_scope() -> list[str]:
@@ -1646,14 +1669,16 @@ def check_plan_first_rule_reaches_writing_agents() -> list[str]:
 
 
 def check_release_merge_preserves_dev() -> list[str]:
-    """A release merge must never delete `dev`, its own head branch.
+    """A release merge must neither delete `dev` nor push to it.
 
     `gh pr merge --delete-branch` on a release PR deletes the integration branch
     from the remote — breaking anything that targets it (Dependabot with
     `target-branch: dev`, any automation that fetches `origin/dev`, every future
-    PR's base). A squash merge also leaves `dev` and `main` diverged, so the next
-    release PR would re-list every file unless `main` is merged back first. The
-    guidance is only useful if it ships in the template too.
+    PR's base). And a squash merge leaves `dev` and `main` diverged, which is
+    what used to justify a `main` → `dev` back-merge: a direct push that
+    bypasses branch protection. The release now merges with a merge commit, so
+    `dev` is an ancestor and there is nothing to bring back. A direct push to
+    `dev` in the instructions is the defect this check exists to catch.
     """
     failures: list[str] = []
     for rel in (
@@ -1670,8 +1695,21 @@ def check_release_merge_preserves_dev() -> list[str]:
                 f"{rel}: no warning against `--delete-branch` on a release merge — "
                 f"the habit deletes the integration branch"
             )
-        if "git merge origin/main" not in text:
-            failures.append(f"{rel}: no step merging main back into dev after the release")
+        if "gh pr merge <pr-number> --merge" not in text:
+            failures.append(
+                f"{rel}: the release merge is not a merge commit — a squash leaves "
+                f"`dev` and `main` diverged and invites the back-merge bypass"
+            )
+        if "git push origin dev" in text:
+            failures.append(
+                f"{rel}: instructs a direct push to `dev` — that bypasses branch "
+                f"protection, and a step that needs a bypass is a bug in the step"
+            )
+        if "No back-merge" not in text:
+            failures.append(
+                f"{rel}: no statement that a back-merge is unnecessary — without it, "
+                f"the reader reintroduces the push"
+            )
         if "git ls-remote --heads origin dev" not in text:
             failures.append(f"{rel}: no check that the dev branch survived the release")
     return failures
@@ -1710,31 +1748,70 @@ def check_skills_ship_in_both_tiers() -> list[str]:
     """A skill in one tier must have its counterpart in the other.
 
     `AGENTS.md` names a `github-workflow` skill as available. The reference under
-    `.opencode/skills/` is this repo's working example; the `.template` is what a
+    `.agents/skills/` is this repo's working example; the `.template` is what a
     consumer copies. Either alone is a defect: reference-only means the skill is
     advertised but never shipped, template-only means a copyable file nothing
     here validates. The reverse direction is checked too, so a stray template
     cannot ship without a reference.
     """
     failures: list[str] = []
-    reference = {p.parent.name for p in ROOT.glob(".opencode/skills/*/SKILL.md")}
-    template = {p.parent.name for p in ROOT.glob("templates/.opencode/skills/*/SKILL.md.template")}
+    reference = {p.parent.name for p in ROOT.glob(".agents/skills/*/SKILL.md")}
+    template = {p.parent.name for p in ROOT.glob("templates/.agents/skills/*/SKILL.md.template")}
     if not reference and not template:
         return [
-            "no skills found under .opencode/skills/ or templates/.opencode/skills/ — "
+            "no skills found under .agents/skills/ or templates/.agents/skills/ — "
             "skill discovery is broken, so this check would pass on anything"
         ]
     for name in sorted(reference - template):
         failures.append(
-            f".opencode/skills/{name}/SKILL.md: no template at "
-            f"templates/.opencode/skills/{name}/SKILL.md.template — the skill is "
+            f".agents/skills/{name}/SKILL.md: no template at "
+            f"templates/.agents/skills/{name}/SKILL.md.template — the skill is "
             f"advertised but never shipped to a copied project"
         )
     for name in sorted(template - reference):
         failures.append(
-            f"templates/.opencode/skills/{name}/SKILL.md.template: no reference at "
-            f".opencode/skills/{name}/SKILL.md — a copyable skill nothing here validates"
+            f"templates/.agents/skills/{name}/SKILL.md.template: no reference at "
+            f".agents/skills/{name}/SKILL.md — a copyable skill nothing here validates"
         )
+    return failures
+
+
+def check_skills_reach_every_agent() -> list[str]:
+    """Every skill must sit where each agent looks for it, as identical copies.
+
+    The agents read skills from different folders: Codex from `.agents/skills/`,
+    Claude Code from `.claude/skills/`, and opencode from `.claude/skills/` as
+    well as its own. `.agents/skills/` is the canonical copy and
+    `.claude/skills/` a byte-identical mirror, in both tiers. A skill missing
+    from one folder is a skill one agent never loads; two copies that differ
+    give two agents different instructions under the same name. Copies, not
+    symlinks: a symlink is a plain text file on a Windows checkout.
+    """
+    failures: list[str] = []
+    for canonical, mirror in ((".agents/skills", ".claude/skills"),
+                              ("templates/.agents/skills", "templates/.claude/skills")):
+        source = {p.relative_to(ROOT / canonical).as_posix(): p
+                  for p in (ROOT / canonical).rglob("*") if p.is_file()}
+        copy = {p.relative_to(ROOT / mirror).as_posix(): p
+                for p in (ROOT / mirror).rglob("*") if p.is_file()}
+        if not source:
+            failures.append(f"{canonical}/: no skills — skill discovery is broken, so this check would pass on anything")
+            continue
+        for rel in sorted(source.keys() - copy.keys()):
+            failures.append(f"{mirror}/{rel}: missing — Claude Code and opencode never load the skill in {canonical}/{rel}")
+        for rel in sorted(copy.keys() - source.keys()):
+            failures.append(f"{mirror}/{rel}: no canonical copy at {canonical}/{rel} — Codex never loads it")
+        for rel in sorted(source.keys() & copy.keys()):
+            if source[rel].read_bytes() != copy[rel].read_bytes():
+                failures.append(
+                    f"{mirror}/{rel}: differs from {canonical}/{rel} — edit the canonical copy and "
+                    f"copy it over, or two agents follow different instructions under one name"
+                )
+        if (ROOT / canonical).is_symlink() or (ROOT / mirror).is_symlink():
+            failures.append(f"{mirror}: a symlink — it is a plain text file on a Windows checkout; ship a copy")
+    stale = sorted(p.as_posix() for p in ROOT.glob("**/.opencode/skills/*") if "node_modules" not in p.parts)
+    for path in stale:
+        failures.append(f"{path}: skills moved to .agents/skills (mirrored in .claude/skills) — a skill here is opencode-only")
     return failures
 
 
@@ -1756,33 +1833,56 @@ def check_memory_directory_is_gitignored() -> list[str]:
     return failures
 
 
-def check_makefile_has_opencode_upgrade() -> list[str]:
-    """Both Makefiles must offer a host-side opencode upgrade path.
+AGENT_NAMES = ("opencode", "claude", "codex")
+AGENT_VERSION_ARGS = ("OPENCODE_VERSION", "CLAUDE_CODE_VERSION", "CODEX_VERSION")
 
-    opencode is bind-mounted into the dev sandbox from the host read-only, so
-    it can only be upgraded on the host — and a file bind mount pins the inode,
-    so a running sandbox keeps the old binary until it restarts. Without a
-    documented, scripted target, every project rediscovers this (the four
-    completed projects did). The target must carry a `##` help comment, or
-    `make help` hides the one command a user needs to upgrade.
+
+def check_agents_have_an_upgrade_path() -> list[str]:
+    """Every agent must have a scripted, visible way to see and change its version.
+
+    The sandbox installs the agents in the image at pinned versions, so an
+    upgrade is a bump of a Dockerfile ARG plus `make dev-build`. That only works
+    while the pins are real versions: an unpinned (`latest`) ARG makes the
+    version whatever the layer cache happened to hold, and two developers on one
+    project silently run different agents. `make agents-version` is how a
+    developer sees what the sandbox runs, so it must exist and be listed by
+    `make help`.
+
+    This repository runs its agents on the host (it has no sandbox), so its own
+    Makefile carries `agents-upgrade` too — each agent's own self-update command.
     """
     failures: list[str] = []
-    for rel in ("Makefile", "templates/Makefile.template"):
+    for rel, targets in (
+        ("Makefile", ("agents-version", "agents-upgrade")),
+        ("templates/Makefile.template", ("agents-version",)),
+    ):
         path = ROOT / rel
         if not path.exists():
             failures.append(f"{rel}: missing")
             continue
         text = path.read_text()
-        if not re.search(r"^opencode-upgrade:", text, re.M):
+        for target in targets:
+            if not re.search(rf"^{target}:", text, re.M):
+                failures.append(f"{rel}: no `{target}:` target — the agents' versions have no scripted path")
+            elif not re.search(rf"^{target}:.*## ", text, re.M):
+                failures.append(f"{rel}: `{target}` has no `##` help comment, so `make help` hides it")
+
+    rel = "templates/Dockerfile.template"
+    path = ROOT / rel
+    if not path.exists():
+        return failures + [f"{rel}: missing"]
+    text = path.read_text()
+    for arg in AGENT_VERSION_ARGS:
+        match = re.search(rf"^ARG {arg}=(\S+)\s*$", text, re.M)
+        if not match:
+            failures.append(f"{rel}: no `ARG {arg}=<version>` — the agent's version is not pinned")
+        elif not re.fullmatch(r"v?\d+\.\d+\.\d+", match.group(1)):
             failures.append(
-                f"{rel}: no `opencode-upgrade:` target — opencode is mounted read-only "
-                f"from the host, so there is otherwise no way to upgrade it"
+                f"{rel}: `{arg}={match.group(1)}` is not a version — an unpinned agent is "
+                f"whatever the layer cache held, so two developers run different agents"
             )
-            continue
-        if not re.search(r"^opencode-upgrade:.*## ", text, re.M):
-            failures.append(f"{rel}: `opencode-upgrade` has no `##` help comment, so `make help` hides it")
-        if not re.search(r"^opencode-version:", text, re.M):
-            failures.append(f"{rel}: no `opencode-version:` target to report the installed version")
+        elif "${" + arg + "}" not in text:
+            failures.append(f"{rel}: `{arg}` is declared but no installer uses it")
     return failures
 
 
@@ -1849,10 +1949,10 @@ def check_make_help_lists_target_names() -> list[str]:
             for line in _strip_ansi(proc.stdout).splitlines()
             if line.split()
         ]
-        if "opencode-upgrade" not in listed:
+        if "agents-version" not in listed:
             failures.append(
                 f"{rel}: `make help` does not list the target names — the first column holds "
-                f"{sorted(set(listed))[:4]!r} (expected `opencode-upgrade` among them). "
+                f"{sorted(set(listed))[:4]!r} (expected `agents-version` among them). "
                 f"An included file makes $(MAKEFILE_LIST) hold more than one makefile, "
                 f"and grep then prefixes each match with the file it came from"
             )
@@ -2524,6 +2624,29 @@ def check_no_tracked_build_artifacts() -> list[str]:
 
 AGENT_MOUNT_MARKERS = ("docker.sock", ".opencode", ".config/gh", ".gitconfig")
 
+# Host paths that hold an agent's binary, config or login. None of them is
+# mounted into the sandbox: the agents are installed in the image and keep their
+# logins in named volumes.
+HOST_AGENT_PATHS = (
+    ".opencode", ".config/opencode", ".local/share/opencode",
+    ".claude", ".codex", ".local/bin/claude", ".local/share/claude",
+)
+
+# Each agent's state directory inside the sandbox — the named volumes that keep
+# its login across container re-creates.
+AGENT_STATE_DIRS = {
+    "opencode": "/home/devuser/.local/share/opencode",
+    "claude": "/home/devuser/.claude",
+    "codex": "/home/devuser/.codex",
+}
+
+# Credential variables an agent would read from the environment. The sandbox
+# never passes one through compose: each agent asks for its login itself.
+AGENT_KEY_VARIABLES = (
+    "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY",
+    "OPENCODE_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+)
+
 CRLF_GUARD_TAG = "# crlf-guard"
 ENTRYPOINT_PROTECTED_LINE = "set -euo pipefail"
 
@@ -2781,12 +2904,18 @@ def check_base_compose_runs_on_any_os() -> list[str]:
 
 
 def check_agent_overlay_carries_host_mounts() -> list[str]:
-    """The host-only mounts must exist in the overlay, or the agent loses them.
+    """The host-only mounts must exist in the overlay — and no agent may come from the host.
 
     Splitting them out of the base file only works if the overlay actually
     supplies every one: the base file is what a bare `docker compose up` reads,
     and the overlay is what the developer entry points merge. A mount that
     vanishes from both is an agent that silently starts without credentials.
+
+    The overlay must NOT bring an agent in from the host. A host binary mounted
+    into the Linux container only executes when the host is Linux, which is what
+    made the agent unavailable on macOS and Windows; and a host agent config or
+    login mounted in shares the host's credentials with every project. The agents
+    are installed in the image and keep their logins in volumes instead.
     """
     failures: list[str] = []
     rel = "templates/docker-compose.agent.yml.template"
@@ -2795,9 +2924,18 @@ def check_agent_overlay_carries_host_mounts() -> list[str]:
         return [f"{rel}: missing — the in-container agent has no mount source"]
 
     text = path.read_text()
-    for marker in (".config/gh", ".opencode", ".config/opencode", ".gitconfig"):
+    for marker in (".config/gh", ".gitconfig"):
         if marker not in text:
             failures.append(f"{rel}: does not mount `{marker}`")
+    for source, destination in _mount_entries(text):
+        if destination.startswith(SYSTEM_MOUNT_PREFIXES) or any(
+            agent_path in source for agent_path in HOST_AGENT_PATHS
+        ):
+            failures.append(
+                f"{rel}: mounts `{source}` from the host — the agents and their logins "
+                f"live in the image and in volumes, so they run on every host OS and "
+                f"never share the host's credentials"
+            )
     return failures
 
 
@@ -2806,8 +2944,8 @@ def check_cross_platform_launcher_ships() -> list[str]:
 
     `make` on Windows runs under cmd.exe/PowerShell, so the POSIX Makefile
     cannot serve it. The Python launcher must reproduce the same targets and
-    must detect Linux binaries by ELF magic — the container is Linux, and
-    mounting a Mach-O/PE binary fails later with `exec format error`.
+    merge the same compose files; which agents it offers is checked by
+    `check_every_agent_has_a_plain_and_auto_target`.
     """
     failures: list[str] = []
     launcher = ROOT / "templates/scripts/dev-up.py.template"
@@ -2817,11 +2955,6 @@ def check_cross_platform_launcher_ships() -> list[str]:
         failures.append("templates/scripts/dev-up.py.template: missing")
     else:
         text = launcher.read_text()
-        if "\\x7fELF" not in text:
-            failures.append(
-                "templates/scripts/dev-up.py.template: no ELF magic check — a "
-                "macOS/Windows opencode binary would be mounted and fail later"
-            )
         for token in ("docker-compose.agent.yml", "HOST_UID", "host_uid"):
             if token not in text:
                 failures.append(f"templates/scripts/dev-up.py.template: missing `{token}`")
@@ -2957,7 +3090,8 @@ def check_agent_gate_does_not_block_startup() -> list[str]:
 
     The regression this guards: a `test -x` on the opencode binary in the
     preflight every startup depended on, which made `make dev-up` fail on any
-    host without a Linux binary — i.e. Windows and macOS.
+    host without a Linux binary — i.e. Windows and macOS. The agents now live in
+    the image, so nothing on the start path may name one.
     """
     failures: list[str] = []
     rel = "templates/Makefile.template"
@@ -2989,10 +3123,10 @@ def check_agent_gate_does_not_block_startup() -> list[str]:
     )
     if dev_up_header is None:
         failures.append(f"{rel}: no `dev-up` target — the sandbox cannot be started")
-    elif "require-agent" in dev_up_header:
+    elif re.search(r"\b(require-agent|dev-agent)\b", dev_up_header):
         failures.append(
-            f"{rel}: `dev-up` depends on `require-agent` — starting the app must not "
-            f"require a Linux opencode binary"
+            f"{rel}: `dev-up` depends on an agent target — starting the app must not "
+            f"require an agent"
         )
 
     preflight = rule_for("preflight")
@@ -3004,13 +3138,576 @@ def check_agent_gate_does_not_block_startup() -> list[str]:
             f"`make dev-up` fail on hosts without a Linux opencode binary"
         )
 
-    for target in ("dev-opencode",):
-        header = next((line for line in lines if re.match(rf"^{re.escape(target)}\s*:", line)), None)
-        if header and "require-agent" not in header:
+    return failures
+
+
+def check_agent_logins_persist() -> list[str]:
+    """Each agent's login must outlive the container, without a host mount or a variable.
+
+    Every agent asks for its login on first run and writes it to its own state
+    directory. `dev-up` re-creates the container, so a state directory in the
+    container's writable layer loses the login on every start: the developer
+    pastes the API key again each time, and nothing reports it as a defect.
+
+    The rule this pins: each state directory is a **named volume** on the dev
+    service, declared at the top level. Claude Code keeps its `.claude.json`
+    beside the home directory unless `CLAUDE_CONFIG_DIR` points it into
+    `~/.claude`, so the image must set it — or half its login is lost. And no
+    compose file passes an agent API key: the login belongs to the agent, inside
+    Docker, not to a variable the host has to hold.
+    """
+    failures: list[str] = []
+    rel = "templates/docker-compose.yml.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+    text = path.read_text()
+    mounts = {dest: src for src, dest in _mount_entries(text)}
+    declared = _top_level_block(text, "volumes") or []
+    declared_names = {
+        line.strip().rstrip(":") for line in declared if re.match(r"^  [A-Za-z0-9_-]+:\s*$", line)
+    }
+    for agent, directory in AGENT_STATE_DIRS.items():
+        source = mounts.get(directory)
+        if source is None:
             failures.append(
-                f"{rel}: `{target}` does not depend on `require-agent` — it runs the "
-                f"in-container agent, which needs the Linux binary"
+                f"{rel}: the dev service does not mount a volume at `{directory}` — "
+                f"{agent} writes its login there, and `dev-up` re-creates the container"
             )
+        elif "/" in source or "$" in source:
+            failures.append(
+                f"{rel}: `{directory}` is a bind mount from `{source}` — {agent}'s login "
+                f"belongs in a named volume, isolated from the host"
+            )
+        elif source not in declared_names:
+            failures.append(
+                f"{rel}: volume `{source}` ({agent}) is not declared under the top-level `volumes:`"
+            )
+
+    dockerfile_rel = "templates/Dockerfile.template"
+    dockerfile = ROOT / dockerfile_rel
+    if not dockerfile.exists():
+        failures.append(f"{dockerfile_rel}: missing")
+    elif not re.search(r"CLAUDE_CONFIG_DIR=/home/devuser/\.claude\b", dockerfile.read_text()):
+        failures.append(
+            f"{dockerfile_rel}: does not set `CLAUDE_CONFIG_DIR=/home/devuser/.claude` — "
+            f"Claude Code then keeps `~/.claude.json` outside the volume and loses the login"
+        )
+
+    for compose_rel in (
+        "templates/docker-compose.yml.template",
+        "templates/docker-compose.agent.yml.template",
+    ):
+        compose = ROOT / compose_rel
+        if not compose.exists():
+            continue
+        for lineno, line in enumerate(compose.read_text().splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for name in AGENT_KEY_VARIABLES:
+                if name in line:
+                    failures.append(
+                        f"{compose_rel}:{lineno}: passes `{name}` — an agent signs in "
+                        f"itself and keeps the login in its volume"
+                    )
+    return failures
+
+
+def check_every_agent_has_a_plain_and_auto_target() -> list[str]:
+    """opencode, Claude Code and Codex each start from the Makefile and the launcher, plain and auto.
+
+    A project picks its agent, not the library: an agent that only one entry
+    point offers is unavailable to half the hosts (the Makefile serves POSIX
+    hosts, the launcher native Windows). Each agent also needs its auto mode
+    there, and auto must actually differ from plain.
+
+    The launcher is driven against a fake `docker`, so the check reads the
+    command it really runs inside the container.
+    """
+    failures: list[str] = []
+    rel = "templates/Makefile.template"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+    text = path.read_text()
+    for agent in AGENT_NAMES:
+        upper = agent.upper()
+        plain = re.search(rf"^{upper}_CMD\s*\?=\s*(.+)$", text, re.M)
+        auto = re.search(rf"^{upper}_AUTO_CMD\s*\?=\s*(.+)$", text, re.M)
+        if not plain or not auto:
+            failures.append(f"{rel}: no `{upper}_CMD` / `{upper}_AUTO_CMD` — {agent} has no command line")
+        elif plain.group(1).strip() == auto.group(1).strip():
+            failures.append(f"{rel}: `{upper}_AUTO_CMD` is the same as `{upper}_CMD` — auto mode does nothing")
+        elif not auto.group(1).strip().startswith(agent):
+            failures.append(f"{rel}: `{upper}_AUTO_CMD` does not run `{agent}`")
+        for target, var in ((f"dev-{agent}", f"{upper}_CMD"), (f"dev-{agent}-auto", f"{upper}_AUTO_CMD")):
+            if not re.search(rf"^{re.escape(target)}:\s*AGENT_CMD\s*=\s*\$\({var}\)", text, re.M):
+                failures.append(f"{rel}: `{target}` does not run `$({var})`")
+            if not re.search(rf"^{re.escape(target)}:\s*dev-agent\b", text, re.M):
+                failures.append(f"{rel}: `{target}` does not go through `dev-agent`")
+        for alias, target in ((agent, f"dev-{agent}"), (f"{agent}-auto", f"dev-{agent}-auto")):
+            if not re.search(rf"^{re.escape(alias)}:\s*{re.escape(target)}\s*$", text, re.M):
+                failures.append(f"{rel}: no `{alias}: {target}` shortcut")
+
+    if os.name == "nt" or not hasattr(os, "getuid") or os.getuid() == 0:
+        return failures
+    launcher = ROOT / "templates/scripts/dev-up.py.template"
+    if not launcher.exists():
+        return failures + ["templates/scripts/dev-up.py.template: missing"]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(launcher.read_text())
+        bindir = work / "bin"
+        bindir.mkdir()
+        record = work / "docker-argv.txt"
+        fake_docker = bindir / "docker"
+        # The state query answers "running" (and the health query nothing), so
+        # the launcher goes straight to `exec`.
+        fake_docker.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{record}"\n'
+            'case "$*" in *"{{State}}"*) echo running ;; esac\n'
+            "exit 0\n"
+        )
+        fake_docker.chmod(0o755)
+        commands: dict[str, str] = {}
+        for agent in AGENT_NAMES:
+            for command in (agent, f"{agent}-auto"):
+                if record.exists():
+                    record.unlink()
+                try:
+                    proc = subprocess.run(
+                        [sys.executable, "scripts/dev-up.py", command],
+                        cwd=work,
+                        env={"PATH": str(bindir), "HOME": str(work)},
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                except (OSError, subprocess.SubprocessError) as exc:
+                    failures.append(f"templates/scripts/dev-up.py.template: `{command}` could not run: {exc}")
+                    continue
+                lines = record.read_text().splitlines() if record.exists() else []
+                execs = [line for line in lines if " exec " in f" {line} "]
+                if proc.returncode != 0 or not execs:
+                    failures.append(
+                        f"templates/scripts/dev-up.py.template: `{command}` did not exec an agent "
+                        f"(exit {proc.returncode}): {proc.stderr.strip()[:160]}"
+                    )
+                    continue
+                # The recorded line is the argv joined by spaces; the agent's
+                # command is whatever follows the last `; exec `.
+                commands[command] = execs[-1].rsplit("; exec ", 1)[-1].strip()
+                if not commands[command].startswith(agent):
+                    failures.append(
+                        f"templates/scripts/dev-up.py.template: `{command}` runs "
+                        f"{commands[command]!r}, not {agent}"
+                    )
+            if agent in commands and commands.get(agent) == commands.get(f"{agent}-auto"):
+                failures.append(
+                    f"templates/scripts/dev-up.py.template: `{agent}-auto` runs the same command "
+                    f"as `{agent}` — auto mode does nothing"
+                )
+    return failures
+
+
+def check_claude_code_reads_the_shared_rules() -> list[str]:
+    """Claude Code must load the same rules as every other agent, and the same secret guard.
+
+    opencode loads `AGENTS.md` and the instruction files through `opencode.json`;
+    Codex reads `AGENTS.md`. Claude Code reads `CLAUDE.md` and nothing else, so a
+    `CLAUDE.md` that does not import them runs Claude on no rules at all — and an
+    instruction file added later reaches every agent except Claude, silently.
+
+    `.claude/settings.json` is Claude's equivalent of the `opencode.json` deny
+    list. In Claude Code a deny always beats an allow, so `.env.example` cannot
+    be carved out the way `opencode.json` does; the secret files are denied for
+    Read and Edit, and the environment-dumping commands for Bash.
+    """
+    failures: list[str] = []
+    tiers = (
+        ("CLAUDE.md", ".claude/settings.json",
+         [p.name for p in sorted(ROOT.glob(".opencode/instructions/*.md"))]),
+        ("templates/CLAUDE.md.template", "templates/.claude/settings.json.template",
+         [p.name[: -len(".template")] for p in sorted(ROOT.glob("templates/.opencode/instructions/*.md.template"))]),
+    )
+    for claude_rel, settings_rel, instructions in tiers:
+        claude = ROOT / claude_rel
+        if not claude.exists():
+            failures.append(f"{claude_rel}: missing — Claude Code runs on no project rules")
+        else:
+            imports = set(re.findall(r"^@(\S+)\s*$", claude.read_text(), re.M))
+            expected = {"AGENTS.md"} | {f".opencode/instructions/{name}" for name in instructions}
+            for missing in sorted(expected - imports):
+                failures.append(f"{claude_rel}: does not import `@{missing}` — Claude Code never reads it")
+
+        settings = ROOT / settings_rel
+        if not settings.exists():
+            failures.append(f"{settings_rel}: missing — Claude Code has no secret-file guard")
+            continue
+        try:
+            deny = json.loads(settings.read_text()).get("permissions", {}).get("deny", [])
+        except json.JSONDecodeError as exc:
+            failures.append(f"{settings_rel}: not valid JSON — {exc}")
+            continue
+        for tool in ("Read", "Edit"):
+            for name in (".env", ".env.*", ".envrc"):
+                if f"{tool}(**/{name})" not in deny:
+                    failures.append(f"{settings_rel}: does not deny `{tool}(**/{name})`")
+        for command in ("printenv", "printenv *", "env", "env *",
+                        "docker compose config", "docker compose config *", "docker inspect *"):
+            if f"Bash({command})" not in deny:
+                failures.append(f"{settings_rel}: does not deny `Bash({command})`")
+    return failures
+
+
+def check_agents_upgrade_in_one_command() -> list[str]:
+    """Upgrading an agent in the sandbox must be one command, and the pin helper must be safe.
+
+    An upgrade is: look up the vendor's latest release, rewrite the Dockerfile
+    pin, rebuild, re-create the sandbox. Done by hand, nobody does it, and the
+    pins rot. Each agent needs `make <agent>-upgrade` (plus `agents-upgrade`
+    for all), and the launcher the same, or native Windows has no path.
+
+    The helper is driven against a scratch Dockerfile: pinning one agent must
+    change that agent's ARG and nothing else, and a non-version (`latest`)
+    must be refused — a pin that is not a version is the unpinned image this
+    whole scheme exists to avoid.
+    """
+    failures: list[str] = []
+    rel = "templates/Makefile.template"
+    text = (ROOT / rel).read_text() if (ROOT / rel).exists() else ""
+    upgrade = makefile_recipe(text, "agents-upgrade") or ""
+    if not re.search(r"^agents-upgrade:.*## ", text, re.M):
+        failures.append(f"{rel}: no documented `agents-upgrade` target")
+    for needle, why in (
+        ("agents-pin.py bump", "it does not rewrite the pins"),
+        ("dev-build", "it does not rebuild the image"),
+        ("--force-recreate", "a running sandbox keeps the old image"),
+    ):
+        if needle not in upgrade:
+            failures.append(f"{rel}: `agents-upgrade` lacks `{needle}` — {why}")
+    for agent in AGENT_NAMES:
+        if not re.search(rf"^{agent}-upgrade:\s*AGENTS_TO_UPGRADE\s*=\s*{agent}\s*$", text, re.M):
+            failures.append(f"{rel}: `{agent}-upgrade` does not set AGENTS_TO_UPGRADE = {agent}")
+        if not re.search(rf"^{agent}-upgrade:\s*agents-upgrade\b.*## ", text, re.M):
+            failures.append(f"{rel}: `{agent}-upgrade` does not run `agents-upgrade` (with a `##` help)")
+
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    launcher = (ROOT / launcher_rel).read_text() if (ROOT / launcher_rel).exists() else ""
+    if 'command == "agents-upgrade"' not in launcher or 'endswith("-upgrade")' not in launcher:
+        failures.append(f"{launcher_rel}: no `agents-upgrade` / `<agent>-upgrade` commands — native Windows cannot upgrade")
+
+    helper_rel = "templates/scripts/agents-pin.py.template"
+    helper = ROOT / helper_rel
+    dockerfile = ROOT / "templates/Dockerfile.template"
+    if not helper.exists():
+        return failures + [f"{helper_rel}: missing"]
+    helper_text = helper.read_text()
+    for agent, arg in zip(AGENT_NAMES, AGENT_VERSION_ARGS):
+        if f'"{agent}": ("{arg}"' not in helper_text:
+            failures.append(f"{helper_rel}: does not map `{agent}` to `{arg}`")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "agents-pin.py").write_text(helper_text)
+        (work / "Dockerfile").write_text(dockerfile.read_text())
+        before = (work / "Dockerfile").read_text()
+
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "scripts/agents-pin.py", *args],
+                cwd=work, capture_output=True, text=True, timeout=60,
+            )
+
+        proc = run("bump", "claude", "--version", "9.8.7")
+        after = (work / "Dockerfile").read_text()
+        changed = [
+            (a, b) for a, b in zip(before.splitlines(), after.splitlines()) if a != b
+        ]
+        if proc.returncode != 0:
+            failures.append(f"{helper_rel}: `bump claude --version 9.8.7` failed: {proc.stderr.strip()[:160]}")
+        elif changed != [(next(l for l in before.splitlines() if l.startswith("ARG CLAUDE_CODE_VERSION=")),
+                          "ARG CLAUDE_CODE_VERSION=9.8.7")]:
+            failures.append(f"{helper_rel}: pinning claude changed {changed!r} — exactly its ARG must change")
+        refused = run("bump", "claude", "--version", "latest")
+        if refused.returncode == 0 or "CLAUDE_CODE_VERSION=latest" in (work / "Dockerfile").read_text():
+            failures.append(f"{helper_rel}: accepted `--version latest` — a pin must be a version")
+    return failures
+
+
+def check_stale_dev_image_is_refused() -> list[str]:
+    """The entry points must refuse a dev image built from other files than the ones on disk.
+
+    `dev-up` does not rebuild (on purpose), so an edited Dockerfile — an agent pin
+    bump, a toolchain bump — keeps running the OLD image, and the failure shows up
+    later as something else: eznit's API died inside the log stream with
+    `go.mod requires go >= X` (#322 there). The image carries a label with a hash
+    of its inputs; `dev-build` sets it and `dev-up` and the agent targets compare it.
+
+    Three things keep that honest: IMAGE_INPUTS must name every file the
+    Dockerfile COPYs (a missing one is an edit the label cannot see), the
+    Makefile and the launcher must compute the SAME hash (or each entry point
+    calls the other's image stale), and the start targets must run the check.
+    """
+    failures: list[str] = []
+    dockerfile_rel = "templates/Dockerfile.template"
+    makefile_rel = "templates/Makefile.template"
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    dockerfile = (ROOT / dockerfile_rel).read_text()
+    makefile = (ROOT / makefile_rel).read_text()
+    launcher = (ROOT / launcher_rel).read_text()
+
+    if not re.search(r"^ARG DEV_IMAGE_INPUTS=", dockerfile, re.M) or \
+            'LABEL dev.image-inputs="${DEV_IMAGE_INPUTS}"' not in dockerfile:
+        failures.append(f"{dockerfile_rel}: no `ARG DEV_IMAGE_INPUTS` + `LABEL dev.image-inputs` — the image cannot say what it was built from")
+    build = makefile_recipe(makefile, "dev-build") or ""
+    if "--build-arg DEV_IMAGE_INPUTS=$(IMAGE_INPUTS_HASH)" not in build:
+        failures.append(f"{makefile_rel}: `dev-build` does not pass DEV_IMAGE_INPUTS — every image reads as stale")
+    for target in ("dev-up", "dev-agent", "dev-shell"):
+        header = next((l for l in makefile.splitlines() if re.match(rf"^{target}:", l)), "")
+        if "check-image" not in header:
+            failures.append(f"{makefile_rel}: `{target}` does not depend on `check-image` — a stale image starts silently")
+    for name in ("cmd_dev_up", "cmd_agent", "cmd_shell"):
+        body = _python_function_body(launcher, name) or ""
+        if "check_image()" not in body:
+            failures.append(f"{launcher_rel}: `{name}` does not call check_image()")
+
+    inputs_match = re.search(r"^IMAGE_INPUTS \?= (.+)$", makefile, re.M)
+    inputs = inputs_match.group(1).split() if inputs_match else []
+    copied = re.findall(r"^COPY\s+(?:--\S+\s+)*(\S+)\s+\S+", dockerfile, re.M)
+    for source in ["Dockerfile", *copied]:
+        if source not in inputs:
+            failures.append(f"{makefile_rel}: IMAGE_INPUTS does not list `{source}` — an edit to it leaves the image looking current")
+    launcher_inputs = re.search(r"^IMAGE_INPUTS = \[(.*)\]$", launcher, re.M)
+    if not launcher_inputs or re.findall(r'"([^"]+)"', launcher_inputs.group(1)) != inputs:
+        failures.append(f"{launcher_rel}: IMAGE_INPUTS differs from the Makefile's — the two entry points disagree on what is current")
+
+    if os.name == "nt" or shutil.which("make") is None:
+        return failures
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "Makefile").write_text(makefile)
+        (work / "scripts" / "dev-up.py").write_text(launcher)
+        (work / "Dockerfile").write_text(dockerfile)
+        (work / "scripts" / "dev-sandbox-rc.sh").write_text("# rc\n")
+        (work / "docker-compose.yml").write_text("name: parity\n")
+        made = subprocess.run(["make", "-s", "image-inputs-hash"], cwd=work, capture_output=True, text=True, timeout=60)
+        py = subprocess.run([sys.executable, "scripts/dev-up.py", "image-inputs-hash"], cwd=work,
+                            capture_output=True, text=True, timeout=60)
+        expected = hashlib.sha256(dockerfile.encode() + b"# rc\n").hexdigest()[:16]
+        got = (made.stdout.strip(), py.stdout.strip())
+        if got != (expected, expected):
+            failures.append(
+                f"image-inputs hash: make printed {got[0]!r}, the launcher {got[1]!r}, expected "
+                f"{expected!r} — the entry points must agree, or each calls the other's image stale"
+            )
+    return failures
+
+
+def check_doctor_ships() -> list[str]:
+    """`doctor` must exist in both entry points and report logins without printing them.
+
+    A developer should see in one command whether Docker runs, the image is
+    current, the sandbox is up and each agent is signed in. The login check uses
+    each agent's own status command by exit code; the shipped status script must
+    never print a credential store (no `cat`, no `auth export`).
+    """
+    failures: list[str] = []
+    makefile = (ROOT / "templates/Makefile.template").read_text()
+    if not re.search(r"^doctor:.*## ", makefile, re.M):
+        failures.append("templates/Makefile.template: no documented `doctor` target")
+    elif "agents-status.sh" not in (makefile_recipe(makefile, "doctor") or ""):
+        failures.append("templates/Makefile.template: `doctor` does not check the agents' logins")
+    if '"doctor": cmd_doctor' not in (ROOT / "templates/scripts/dev-up.py.template").read_text():
+        failures.append("templates/scripts/dev-up.py.template: no `doctor` command")
+    status_rel = "templates/scripts/agents-status.sh.template"
+    status = ROOT / status_rel
+    if not status.exists():
+        return failures + [f"{status_rel}: missing"]
+    text = status.read_text()
+    for agent, probe in (("claude", "claude auth status >/dev/null"), ("codex", "codex login status >/dev/null")):
+        if probe not in text:
+            failures.append(f"{status_rel}: does not check the {agent} login with `{probe}` (exit code only)")
+    for leak in (re.compile(r"\bcat\b"), re.compile(r"auth export"), re.compile(r"auth list")):
+        if any(leak.search(line) for line in text.splitlines() if not line.lstrip().startswith("#")):
+            failures.append(f"{status_rel}: runs `{leak.pattern}` — the status script must never print a credential")
+    return failures
+
+
+def check_go_fragment_has_race_and_vuln() -> list[str]:
+    """The Go fragment must carry a race gate and a pinned vulnerability scan, both fail-loud.
+
+    cthrone grew `race` and eznit grew `vuln` on their own; a copied Go project
+    started without either. Both live outside `check` (the race detector needs a
+    C compiler, the scan needs the network), so each must refuse loudly when it
+    cannot run — a gate that skips reads as green. The scanner is pinned: a
+    `@latest` scanner is a different tool on every run, so its result cannot be
+    reproduced.
+    """
+    failures: list[str] = []
+    rel = "templates/components/makefile.component-go"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+    text = path.read_text()
+    race = makefile_recipe(text, "race") or ""
+    vuln = makefile_recipe(text, "vuln") or ""
+    if not re.search(r"^race:.*## ", text, re.M) or "go test -race" not in race:
+        failures.append(f"{rel}: no documented `race` target running `go test -race`")
+    elif "exit 1" not in race:
+        failures.append(f"{rel}: `race` does not exit 1 when it cannot run — a skipped race gate reads as green")
+    if not re.search(r"^vuln:.*## ", text, re.M) or "govulncheck@$(GOVULNCHECK_VERSION)" not in vuln:
+        failures.append(f"{rel}: no documented `vuln` target running govulncheck at $(GOVULNCHECK_VERSION)")
+    elif "exit 1" not in vuln:
+        failures.append(f"{rel}: `vuln` does not exit 1 when go is missing")
+    pin = re.search(r"^GOVULNCHECK_VERSION \?= (\S+)$", text, re.M)
+    if not pin or not re.fullmatch(r"v\d+\.\d+\.\d+", pin.group(1)):
+        failures.append(f"{rel}: GOVULNCHECK_VERSION is not pinned to a vX.Y.Z version")
+    return failures
+
+
+def check_setup_and_port_preflight_behave() -> list[str]:
+    """`make setup` must never overwrite `.env`, and `preflight` must refuse a taken port.
+
+    Both run for real, in a scratch directory, because the property is
+    behaviour: `setup` run twice must keep a filled-in `.env` (a second copy is
+    how the secrets are replaced by placeholders) and create it owner-only; and
+    a host port bound by another process must stop the start with the port's
+    number and the HOST_PORT override, before Compose fails half-way with a
+    networking error that names neither.
+    """
+    if os.name == "nt" or shutil.which("make") is None or shutil.which("bash") is None:
+        return []
+    failures: list[str] = []
+    makefile = (ROOT / "templates/Makefile.template").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "Makefile").write_text(makefile)
+        (work / ".env.example").write_text("API_KEY=<placeholder>\n")
+
+        def make(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["make", "-s", *args], cwd=work, capture_output=True, text=True, timeout=60,
+                env={**os.environ, "HOST_HOME": str(work), "HOME": str(work)},
+            )
+
+        first = make("setup")
+        env_file = work / ".env"
+        if first.returncode != 0 or not env_file.exists():
+            failures.append(f"templates/Makefile.template: `make setup` did not create .env: {first.stderr.strip()[:160]}")
+        else:
+            if env_file.stat().st_mode & 0o077:
+                failures.append("templates/Makefile.template: `make setup` created .env readable by others — it holds secrets (want 600)")
+            env_file.write_text("API_KEY=real-value\n")
+            make("setup")
+            if env_file.read_text() != "API_KEY=real-value\n":
+                failures.append("templates/Makefile.template: a second `make setup` overwrote a filled-in .env")
+
+        # A fake docker: `ps` reports no running sandbox, so the probe applies.
+        bindir = work / "bin"
+        bindir.mkdir()
+        (bindir / "docker").write_text("#!/bin/sh\nexit 0\n")
+        (bindir / "docker").chmod(0o755)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
+            held.bind(("127.0.0.1", 0))
+            held.listen(1)
+            port = held.getsockname()[1]
+            proc = subprocess.run(
+                ["make", "-s", "check-port", f"HOST_PORT={port}"], cwd=work, capture_output=True,
+                text=True, timeout=60,
+                env={**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"},
+            )
+        if proc.returncode == 0:
+            failures.append(f"templates/Makefile.template: `check-port` passed while port {port} was taken")
+        elif str(port) not in proc.stderr or "HOST_PORT=" not in proc.stderr:
+            failures.append("templates/Makefile.template: `check-port` refused without naming the port and the HOST_PORT override")
+        free = subprocess.run(
+            ["make", "-s", "check-port", "HOST_PORT="], cwd=work, capture_output=True, text=True, timeout=60,
+            env={**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"},
+        )
+        if free.returncode != 0:
+            failures.append("templates/Makefile.template: `check-port` fails with an empty HOST_PORT — a sandbox that publishes no port must start")
+        header = next((l for l in makefile.splitlines() if l.startswith("preflight:")), "")
+        if "check-port" not in header:
+            failures.append("templates/Makefile.template: `preflight` does not run `check-port`")
+    return failures
+
+
+def check_wiki_push_mirrors_the_source() -> list[str]:
+    """`make wiki-push` must publish docs/wiki as a mirror, and explain a missing wiki.
+
+    The wiki used to be synced by hand: clone, copy, commit, push. It drifted,
+    because a hand step is skipped. Both Makefiles publish it now, and the
+    behaviour is what matters, so it runs against local bare repositories:
+
+      - the pages arrive, `README.md` (which documents the source) does not;
+      - a page that exists only in the wiki is removed — the folder is the source;
+      - a second run with nothing new succeeds without an empty commit;
+      - a wiki that does not exist yet fails with the one fix GitHub allows
+        (save the first page in the web UI), not with a raw clone error.
+    """
+    if os.name == "nt" or shutil.which("make") is None or shutil.which("git") is None:
+        return []
+    failures: list[str] = []
+    for rel in ("Makefile", "templates/Makefile.template"):
+        makefile = ROOT / rel
+        if not re.search(r"^wiki-push:.*## ", makefile.read_text(), re.M):
+            failures.append(f"{rel}: no documented `wiki-push` target")
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            env = {
+                **os.environ, "HOME": str(work), "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "check", "GIT_AUTHOR_EMAIL": "check@example.invalid",
+                "GIT_COMMITTER_NAME": "check", "GIT_COMMITTER_EMAIL": "check@example.invalid",
+            }
+
+            def git(*args: str, cwd: Path = work) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+
+            wiki = work / "wiki.git"
+            git("init", "--quiet", "--bare", str(wiki))
+            seed = work / "seed"
+            git("clone", "--quiet", str(wiki), str(seed))
+            (seed / "Old.md").write_text("only in the wiki\n")
+            git("add", "-A", cwd=seed)
+            git("commit", "--quiet", "-m", "first page", cwd=seed)
+            git("push", "--quiet", "origin", "HEAD", cwd=seed)
+
+            project = work / "project"
+            (project / "docs" / "wiki").mkdir(parents=True)
+            (project / "Makefile").write_text(makefile.read_text())
+            for page in ("Home.md", "_Sidebar.md", "README.md"):
+                (project / "docs" / "wiki" / page).write_text(f"# {page}\n")
+
+            def push(repo: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(["make", "-s", "wiki-push", f"WIKI_REPO={repo}"], cwd=project,
+                                      env=env, capture_output=True, text=True, timeout=120)
+
+            first = push(wiki)
+            pages = set(git("--git-dir", str(wiki), "ls-tree", "--name-only", "HEAD").stdout.split())
+            if first.returncode != 0:
+                failures.append(f"{rel}: `wiki-push` failed against a bare repository: {first.stderr.strip()[:200]}")
+            elif pages != {"Home.md", "_Sidebar.md"}:
+                failures.append(
+                    f"{rel}: `wiki-push` left the wiki with {sorted(pages)} — expected the pages "
+                    f"(no README.md, no page that exists only in the wiki)"
+                )
+            else:
+                head = git("--git-dir", str(wiki), "rev-parse", "HEAD").stdout
+                again = push(wiki)
+                if again.returncode != 0 or git("--git-dir", str(wiki), "rev-parse", "HEAD").stdout != head:
+                    failures.append(f"{rel}: a second `wiki-push` with nothing new failed or made a commit")
+            missing = push(work / "no-such-wiki.git")
+            if missing.returncode == 0 or "first page" not in missing.stderr:
+                failures.append(
+                    f"{rel}: `wiki-push` to a wiki that does not exist did not fail with the "
+                    f"first-page instruction"
+                )
     return failures
 
 
@@ -4559,14 +5256,16 @@ CHECKS = [
     ("documented models are assigned", check_documented_models_are_assigned),
     ("reference and template agree on models", check_reference_and_template_agree_on_models),
     ("plan-first rule reaches every writing agent", check_plan_first_rule_reaches_writing_agents),
-    ("release merge never deletes the integration branch", check_release_merge_preserves_dev),
+    ("release merges never delete or bypass the integration branch", check_release_merge_preserves_dev),
     ("CI verification claims document that skipped is not passed", check_ci_claims_document_skipped),
     ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
+    ("skills reach every agent", check_skills_reach_every_agent),
+    ("wiki-push mirrors the source", check_wiki_push_mirrors_the_source),
     ("instruction pairs are derived and complete", check_instruction_pairs_are_complete),
     ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
     ("env files are gitignored in both tiers", check_env_files_are_gitignored),
     ("no build artifacts are tracked", check_no_tracked_build_artifacts),
-    ("both Makefiles offer a host-side opencode upgrade", check_makefile_has_opencode_upgrade),
+    ("every agent has a scripted upgrade path", check_agents_have_an_upgrade_path),
     ("make help lists the target names in a project that includes a file", check_make_help_lists_target_names),
     ("the dev-up launcher starts the services the project names", check_launcher_starts_a_configurable_service_list),
     ("the build context carries no local credentials", check_dockerignore_keeps_credentials_out),
@@ -4575,12 +5274,20 @@ CHECKS = [
     ("documented archetypes match shipped files", check_documented_archetypes_match_shipped),
     ("no literal GitHub token value ships", check_no_literal_github_token_in_shipped_files),
     ("base compose runs on any OS", check_base_compose_runs_on_any_os),
-    ("agent overlay carries every host-only mount", check_agent_overlay_carries_host_mounts),
+    ("agent overlay carries every host-only mount and no agent", check_agent_overlay_carries_host_mounts),
     ("mount points belong to the runtime user", check_mount_points_belong_to_the_runtime_user),
     ("cross-platform launcher ships for native Windows", check_cross_platform_launcher_ships),
     ("line endings are pinned and self-detected", check_line_endings_are_pinned),
     ("sandbox rc writes the title only to a terminal", check_sandbox_rc_title_needs_a_terminal),
     ("agent gate never blocks sandbox startup", check_agent_gate_does_not_block_startup),
+    ("agent logins persist in volumes", check_agent_logins_persist),
+    ("every agent has a plain and an auto target", check_every_agent_has_a_plain_and_auto_target),
+    ("Claude Code reads the shared rules", check_claude_code_reads_the_shared_rules),
+    ("agents upgrade in one command", check_agents_upgrade_in_one_command),
+    ("a stale dev image is refused", check_stale_dev_image_is_refused),
+    ("doctor reports every login without printing one", check_doctor_ships),
+    ("Go fragment has race and vuln gates", check_go_fragment_has_race_and_vuln),
+    ("setup never overwrites and preflight refuses a taken port", check_setup_and_port_preflight_behave),
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
 
