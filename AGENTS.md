@@ -225,7 +225,7 @@ The AI agent runs at the workspace root, on the host (this repository has no san
 | Claude Code | `CLAUDE.md` (imports `AGENTS.md` and the instructions), `.claude/settings.json` | `make dev AGENT=claude` |
 | Codex | `AGENTS.md` — read `.opencode/instructions/*.md` at session start | `make dev AGENT=codex` |
 
-`make agents-version` and `make agents-upgrade` cover all three. `.opencode/` is where the shared instructions, skills and memory live — it is not a statement about which agent runs. Claude Code's deny list cannot carve `.env.example` out of `.env.*` (a deny always beats an allow there), so under Claude ask before reading it.
+`make agents-version` and `make agents-upgrade` cover all three. On the host, `make dev AGENT=claude` uses `--permission-mode auto`, not the sandbox's `--dangerously-skip-permissions`: with no container around it, nothing else bounds what a skipped prompt can touch. `.opencode/` is where the shared instructions, skills and memory live — it is not a statement about which agent runs. Claude Code's deny list cannot carve `.env.example` out of `.env.*` (a deny always beats an allow there), so under Claude ask before reading it.
 
 ### What the agent CAN do
 

@@ -144,7 +144,7 @@ Full contract: `docs/openapi.yaml` (or `docs/api.md`).
 
 - <runtime and version, e.g. Go 1.22 / Node 20 / Docker>
 - `make` (all commands below are Make targets)
-- Nothing for the AI agents: opencode, Claude Code and Codex are installed in the dev image. `make claude-auto` (or `opencode-auto`, `codex-auto`) starts one; it asks for its login once and keeps it in a Docker volume. `make claude-upgrade` (or `agents-upgrade`) moves an agent to its latest release, and `make doctor` checks Docker, the image and every login at once
+- Nothing for the AI agents: opencode, Claude Code and Codex are installed in the dev image. `make opencode-auto`, `make claude-auto` or `make codex-auto` starts one (drop `-auto` to have it ask before each action); it asks for its login once and keeps it in a Docker volume. `make <agent>-upgrade` (or `agents-upgrade`) moves an agent to its latest release, and `make doctor` checks Docker, the image and every login at once
 
 > **Demo, on any OS**: `docker compose up` starts the project with **no host
 > prerequisites beyond Docker** — no Make, no Python, no opencode. Every value
@@ -158,10 +158,10 @@ are the POSIX interface; native Windows has an equivalent Python launcher.
 
 | Platform | Recommended command | In-container AI agent |
 |---|---|---|
-| **Linux** | `make dev-up` | ✅ `make claude-auto` / `codex-auto` / `opencode-auto` |
-| **macOS** | `make dev-up` | ✅ `make claude-auto` / `codex-auto` / `opencode-auto` |
-| **Windows + WSL2** | `make dev-up` (inside WSL2) | ✅ `make claude-auto` / `codex-auto` / `opencode-auto` |
-| **Windows native** | `python scripts/dev-up.py dev-up` | ✅ `python scripts/dev-up.py claude-auto` (and the others) |
+| **Linux** | `make dev-up` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **macOS** | `make dev-up` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **Windows + WSL2** | `make dev-up` (inside WSL2) | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **Windows native** | `python scripts/dev-up.py dev-up` | ✅ `python scripts/dev-up.py opencode-auto` (or `claude-auto`, `codex-auto`) |
 
 `make` is the recommended interface on POSIX hosts; the Python launcher exists
 because native Windows has no POSIX shell. Both read the same Compose files as

@@ -21,12 +21,14 @@ and release — inside a container, on any OS.
   (workflow, testing, memory) hold the rules. opencode, Claude Code and Codex all
   read them, so switching agents changes nothing about how the work is done.
 - **A dev sandbox with the agents inside.** opencode, Claude Code and Codex are
-  installed in the project's Docker image. Run `make claude-auto` and the agent
-  works in the container, not on your machine.
+  installed in the project's Docker image. `make opencode-auto`, `make
+  claude-auto` or `make codex-auto` starts one, working in the container, not on
+  your machine. Use whichever you like, or switch between them.
 - **Sign in once.** Each agent asks for its API key or account the first time and
   keeps it in a Docker volume. Restarts and rebuilds keep you signed in.
-- **Upgrades in one command.** `make claude-upgrade` finds the latest release,
-  updates the pin, rebuilds, and keeps your login.
+- **Upgrades in one command.** `make opencode-upgrade`, `claude-upgrade` or
+  `codex-upgrade` finds the latest release, updates the pin, rebuilds, and keeps
+  your login. `make agents-upgrade` does all three.
 - **A workflow that holds.** Issue → branch → PR → merge, `dev`/`main` branches,
   release-only CI, a branch gate, secret-file guards, and a validator
   (`make check`) that fails on the mistakes past projects actually made.
@@ -50,38 +52,51 @@ only, with no application code, and stops at the first setup PR.
 
 ## 🛠️ Everyday use (in a project built from these templates)
 
+**1. Start the sandbox** (first time: builds the image):
+
 ```bash
-make dev-up          # start the dev sandbox (builds the image the first time)
-make claude-auto     # or: make codex-auto, make opencode-auto — run an agent inside it
-make doctor          # Docker, image, GitHub token, sandbox, every agent's login
-make check           # every test and lint the project has, in one command
+make dev-up
 ```
+
+**2. In a second terminal, start your agent.** Pick one. The first run asks you to
+sign in (paste an API key or log in with your account), and the login is kept
+from then on:
+
+| | opencode | Claude Code | Codex |
+|---|---|---|---|
+| **work without prompts** | `make opencode-auto` | `make claude-auto` | `make codex-auto` |
+| ask before each action | `make opencode` | `make claude` | `make codex` |
+| upgrade to the latest release | `make opencode-upgrade` | `make claude-upgrade` | `make codex-upgrade` |
+| what "auto" does | `--auto`: approves what `opencode.json` does not deny | `--dangerously-skip-permissions`: no prompts | `--dangerously-bypass-approvals-and-sandbox`: no prompts |
+| `.env` protection in auto mode | yes (`opencode.json` deny rules) | yes (`.claude/settings.json` deny rules) | **none**: Codex has no file deny list |
+
+Auto mode lets the agent run commands without asking. That is safe enough
+because it runs **inside the container**: it can change your project folder,
+but not the rest of your machine. Claude asks once to confirm bypass mode, and
+remembers the answer.
+
+**3. The rest of the day:**
 
 | I want to… | Run |
 |---|---|
-| start working | `make dev-up`, then `make claude-auto` (or `codex-auto`, `opencode-auto`) in a second terminal |
-| run an agent that asks before acting | `make claude`, `make codex`, `make opencode` |
-| see what's installed, signed in and outdated | `make agents-version` |
-| upgrade one agent / all of them | `make claude-upgrade` (or `codex-`, `opencode-`) / `make agents-upgrade` |
-| apply a Dockerfile change | `make dev-build` — `dev-up` tells you when it's needed |
+| check that everything is ready | `make doctor` (Docker, image, GitHub token, sandbox, each agent's login) |
+| run every test and lint | `make check` |
+| see versions, logins and newer releases | `make agents-version` |
+| upgrade every agent at once | `make agents-upgrade` |
+| apply a Dockerfile change | `make dev-build` (`dev-up` tells you when it's needed) |
 | open a shell in the sandbox | `make dev-shell` |
 | stop / restart | `make dev-down` / `make dev-restart` |
+| create `.env` from the example | `make setup` (once; it never overwrites) |
+| publish `docs/wiki/` to the GitHub wiki | `make wiki-push` |
 | wipe everything, logins included | `make reset` |
 
-On native Windows, use `python scripts/dev-up.py <command>`, with the same command names.
-
-### What "auto" means for each agent
-
-| Agent | `make <agent>` | `make <agent>-auto` |
-|---|---|---|
-| Claude Code | asks before each action | `--permission-mode auto`: its safety review approves; `.env` stays denied |
-| opencode | asks before each action | `--auto`: approves what `opencode.json` does not deny; `.env` stays denied |
-| Codex | asks first; the container is its sandbox | no prompts at all. Codex has no file deny list, so nothing stops it reading `.env` |
+On native Windows, run `python scripts/dev-up.py <command>`; the command names are
+the same (`dev-up`, `opencode-auto`, `claude-auto`, `codex-auto`, `doctor`, ...).
 
 ## ⚙️ How it works
 
 ```text
-your terminal ── make claude-auto ──▶ docker compose ──▶ dev sandbox (Linux container)
+your terminal ── make <agent>-auto ─▶ docker compose ──▶ dev sandbox (Linux container)
                                                           ├─ /workspace      ← your project (bind mount)
                                                           ├─ opencode, claude, codex   (installed in the image, pinned)
                                                           └─ logins          ← named volumes, one set per project
@@ -102,8 +117,9 @@ your terminal ── make claude-auto ──▶ docker compose ──▶ dev san
 - **The image knows what it was built from.** `make dev-build` labels the image
   with a hash of the `Dockerfile` and the files it copies. If you edit them,
   `dev-up` stops and tells you to rebuild, instead of quietly running the old one.
-- **The guards are layered.** opencode and Claude Code deny reading `.env`
-  files through their own configs. CI runs on release PRs, a branch gate checks
+- **The guards are layered.** The container is the outer boundary, which is why
+  auto mode can skip prompts. Inside it, opencode and Claude Code still deny
+  reading `.env` files through their own configs. CI runs on release PRs, a branch gate checks
   branch names, and `make check` fails loudly rather than reporting a run that
   did nothing.
 
@@ -113,10 +129,10 @@ your terminal ── make claude-auto ──▶ docker compose ──▶ dev san
 
 | Platform | Start the sandbox | Run an agent |
 |---|---|---|
-| Linux | `make dev-up` | `make claude-auto` |
-| macOS | `make dev-up` | `make claude-auto` |
-| Windows + WSL2 | `make dev-up` (inside WSL2) | `make claude-auto` |
-| Windows (native) | `python scripts/dev-up.py dev-up` | `python scripts/dev-up.py claude-auto` |
+| Linux | `make dev-up` | `make opencode-auto` / `claude-auto` / `codex-auto` |
+| macOS | `make dev-up` | `make opencode-auto` / `claude-auto` / `codex-auto` |
+| Windows + WSL2 | `make dev-up` (inside WSL2) | `make opencode-auto` / `claude-auto` / `codex-auto` |
+| Windows (native) | `python scripts/dev-up.py dev-up` | `python scripts/dev-up.py opencode-auto` (or `claude-auto`, `codex-auto`) |
 
 To just see a project run, use `docker compose up`. It needs nothing but Docker.
 
