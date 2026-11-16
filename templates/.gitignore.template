@@ -70,3 +70,6 @@ docker-compose.override.yml
 # so it is never committed. These lines are already here; no need to add them.
 .opencode/memory/
 .opencode/progress.md
+
+# Claude Code per-user overrides — personal permission grants, never shared.
+.claude/settings.local.json

@@ -13,29 +13,50 @@ MAKEFLAGS += --no-print-directory
 
 PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || command -v py 2>/dev/null)
 
-.PHONY: help check dev clean opencode-version opencode-upgrade
+.PHONY: help check dev agents-version agents-upgrade clean
+
+# The agent `make dev` starts. Any of them follows the same rules: opencode reads
+# AGENTS.md and opencode.json, Claude Code reads CLAUDE.md (which imports them),
+# Codex reads AGENTS.md. This repo has no sandbox, so they run on the host.
+AGENT ?= opencode
 
 help:  ## Show available targets
 	@echo "Targets:"
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(firstword $(MAKEFILE_LIST)) \
-		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
 
 check:  ## Validate the templates, configs, and regression guards
 	@test -n "$(PYTHON)" || { echo "ERROR: no python3/python/py on PATH" >&2; exit 1; }
 	@$(PYTHON) scripts/validate.py
 
-dev:  ## Start OpenCode in this project
-	@opencode --auto
+# Auto mode per agent: opencode approves what opencode.json does not deny;
+# Claude Code approves what its safety review allows, inside the deny rules of
+# .claude/settings.json; Codex reviews its own requests inside its workspace
+# sandbox (on the host its sandbox works, unlike in a container).
+dev:  ## Start an AI agent here in auto mode (AGENT=opencode|claude|codex)
+	@case "$(AGENT)" in \
+	  opencode) exec opencode --auto ;; \
+	  claude)   exec claude --permission-mode auto ;; \
+	  codex)    exec codex --approve-for-me ;; \
+	  *) echo "ERROR: unknown AGENT '$(AGENT)' — use opencode, claude or codex." >&2; exit 1 ;; \
+	esac
 
-opencode-version:  ## Print the host opencode version
-	@command -v opencode >/dev/null 2>&1 || { echo "ERROR: opencode not on PATH — install it from https://opencode.ai/install" >&2; exit 1; }
-	@opencode --version
+agents-version:  ## Print the host versions of opencode, Claude Code and Codex
+	@for a in opencode claude codex; do \
+	  printf '%-9s ' "$$a"; \
+	  if command -v "$$a" >/dev/null 2>&1; then "$$a" --version 2>&1 | head -n 1; else echo "not installed"; fi; \
+	done
 
-opencode-upgrade:  ## Upgrade the host opencode binary
-	@command -v opencode >/dev/null 2>&1 || { echo "ERROR: opencode not on PATH — install it from https://opencode.ai/install" >&2; exit 1; }
-	@echo "opencode before: $$(opencode --version 2>/dev/null || echo unknown)"
-	@opencode upgrade </dev/null || { echo "opencode upgrade unavailable — falling back to the install script"; curl -fsSL https://opencode.ai/install | bash; }
-	@echo "opencode after:  $$(opencode --version 2>/dev/null || echo unknown)"
+# Each agent upgrades itself with its own command. An agent that is not
+# installed is reported, not installed: which agents a host runs is the
+# developer's choice.
+agents-upgrade:  ## Upgrade every installed agent on the host
+	@status=0; \
+	if command -v opencode >/dev/null 2>&1; then opencode upgrade </dev/null || status=1; else echo "opencode not installed — https://opencode.ai/install"; fi; \
+	if command -v claude   >/dev/null 2>&1; then claude update   </dev/null || status=1; else echo "claude not installed — https://claude.ai/install.sh"; fi; \
+	if command -v codex    >/dev/null 2>&1; then codex update    </dev/null || status=1; else echo "codex not installed — https://github.com/openai/codex"; fi; \
+	$(MAKE) agents-version; \
+	exit $$status
 
 clean:  ## Remove Python bytecode from scripts/
 	@find scripts -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true

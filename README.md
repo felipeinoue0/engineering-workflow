@@ -2,7 +2,7 @@
 
 # 🧭 Engineering Workflow
 
-**Reusable AI-agent development workflow for OpenCode.**
+**Reusable AI-agent development workflow for opencode, Claude Code and Codex.**
 
 Configure any project with a proven 6-phase methodology, starter templates, and reference agent definitions.
 
@@ -69,7 +69,8 @@ history is a defect.
 
 - [GitHub CLI](https://cli.github.com/) authenticated (`gh auth login`) — or use the Docker Compose template if your project runs its dev environment in a container
 - Git configured
-- OpenCode — installed locally, see [opencode.ai/docs](https://opencode.ai/docs). Upgrade it with `make opencode-upgrade` (the binary lives on the host and is mounted read-only into the dev sandbox, so it can only be upgraded there).
+- An AI agent on the host for working on this repository — opencode, Claude Code or Codex. `make dev` starts opencode in auto mode, `make dev AGENT=claude` or `AGENT=codex` the others; `make agents-upgrade` updates whichever are installed.
+- Projects built from the templates need none of them on the host: the dev sandbox installs all three in its image, and each keeps its login in a Docker volume (`make claude-auto`, `make codex-auto`, `make opencode-auto`).
 
 ## 🤝 Contributing
 
@@ -106,14 +107,14 @@ The workflow follows a structured approach:
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
 | `WORKFLOW_PROMPT.dev.md.template` | Development-mode workflow prompt (8 phases: plan → branch → implement → test → PR → review/merge → release → cleanup) |
-| `Dockerfile.template` | Dev image definition for projects that want a containerized dev environment |
+| `Dockerfile.template` | Dev image definition for projects that want a containerized dev environment; installs opencode, Claude Code and Codex at pinned versions |
 | `docker-compose.yml.template` | Dev environment for the **demo path**: `docker compose up` works on Linux, macOS and Windows with no host prerequisites beyond Docker. Forwards `GH_TOKEN`/`GITHUB_TOKEN`; defaults host identity inline; invokes the entrypoint through `/bin/bash`; no host-only mounts, no docker socket |
-| `docker-compose.agent.yml.template` | Optional overlay holding the host-only agent mounts (gh/opencode config, `~/.gitconfig`). Merged only by the developer entry points, and only when a Linux opencode binary is present |
+| `docker-compose.agent.yml.template` | Overlay holding the host-only mounts (`~/.config/gh`, `~/.gitconfig`), merged by the developer entry points. No agent comes from the host: opencode, Claude Code and Codex are installed in the image, and their logins live in named volumes in the base file |
 | `mise.toml.template` | Toolchain pins shared by host and dev image |
 | `.gitattributes.template` | Pins `* text=auto eol=lf` so bind-mounted scripts parse inside the Linux container; `*.ps1/bat/cmd` stay CRLF |
 | `.dockerignore.template` | Keeps VCS/agent/memory artifacts out of the dev image |
 | `scripts/resolve-gh-token.sh` | Standalone helper (not wired by Dockerfile/compose templates) to resolve `GH_TOKEN`/`GITHUB_TOKEN` — validates with a bounded probe, falls back to the `gh` credential store, never echoes values |
-| `scripts/dev-up.py.template` | Cross-platform launcher (stdlib only) for hosts without a POSIX shell — reproduces the Makefile targets on native Windows; detects Linux binaries by ELF magic so the agent is optional |
+| `scripts/dev-up.py.template` | Cross-platform launcher (stdlib only) for hosts without a POSIX shell — reproduces the Makefile targets on native Windows, including every agent in plain and auto mode |
 | `scripts/dev-up.ps1.template` | Thin PowerShell wrapper around `dev-up.py` (locates Python, forwards args) |
 | `scripts/dev-entrypoint.sh.template` | Sandbox entrypoint: starts the dev command (fast reload) when code exists, sleeps for shell access otherwise. Self-detects a stale CRLF checkout and prints the repair command |
 | `scripts/open-in-sandbox.sh.template` | Interactive shell inside the sandbox (brings the stack up first) |

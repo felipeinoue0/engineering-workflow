@@ -2,7 +2,7 @@
 
 ## Project Objective
 
-Reusable AI-agent development workflow template library for OpenCode. Provides a 6-phase methodology, starter templates, and reference agent definitions that can be copied into any project.
+Reusable AI-agent development workflow template library — for opencode, Claude Code, Codex, or any agent that reads `AGENTS.md`. Provides a 6-phase methodology, starter templates, and reference agent definitions that can be copied into any project.
 
 ### Problem
 
@@ -16,8 +16,8 @@ Provide starter templates and a structured methodology that any project can adop
 
 - Templates: Markdown (`.md`) and JSON (`.json`)
 - CI: GitHub Actions (`.github/workflows/`)
-- Agents: OpenCode agent definitions (`.opencode/agents/`)
-- Instructions: OpenCode instruction files (`.opencode/instructions/`)
+- Agents: opencode agent definitions (`.opencode/agents/`); Claude Code entry point (`CLAUDE.md`, `.claude/settings.json`); Codex reads `AGENTS.md`
+- Instructions: shared instruction files every agent follows (`.opencode/instructions/`)
 - Development: Docker Compose (optional template for consumer projects; not used by this repo)
 
 ### Core Architecture
@@ -43,7 +43,9 @@ This is a **template library repository** — no application code, no backend, n
 ```
 engineering-workflow/
 ├── AGENTS.md                 # THIS FILE — working example for this repo
-├── opencode.json             # Working OpenCode config with model assignments
+├── opencode.json             # Working opencode config with model assignments
+├── CLAUDE.md                 # Claude Code entry point — imports AGENTS.md and the instructions
+├── .claude/settings.json     # Claude Code secret-file deny list (mirrors opencode.json)
 ├── WORKFLOW_PROMPT.md        # Core 6-phase methodology
 ├── README.md                 # Usage documentation
 ├── CONTRIBUTING.md           # Issue / PR / "help without writing code" rules
@@ -70,6 +72,7 @@ engineering-workflow/
 │   ├── AGENTS.md.template
 │   ├── PROJECT_CONTEXT.md.template
 │   ├── opencode.json.template
+│   ├── CLAUDE.md.template + .claude/settings.json.template
 │   ├── Makefile.template
 │   ├── WORKFLOW_PROMPT.dev.md.template   # development-mode workflow prompt (8 phases)
 │   ├── .opencode/
@@ -154,7 +157,7 @@ Runs `scripts/validate.py`, which asserts:
 | CI verification claims document that skipped is not passed | `AGENTS.md`, its template, and every workflow template state that a gated-out or never-triggered run is not a pass — a run that executed nothing still reads as green |
 | every skill ships in both tiers | Every skill under `.opencode/skills/` has a `.template` counterpart, and vice versa — catches a skill advertised in `AGENTS.md` but never shipped to a copied project |
 | memory directory is gitignored in both tiers | `.opencode/memory/` is listed in `.gitignore` and `templates/.gitignore.template` — an unignored memory dir commits per-machine session notes |
-| both Makefiles offer a host-side opencode upgrade | `Makefile` and `templates/Makefile.template` carry an `opencode-upgrade` target (with a `##` help comment) and an `opencode-version` target — opencode is bind-mounted read-only from the host, and a file mount pins the inode, so without a scripted host-side upgrade every project rediscovers that an in-container upgrade silently does nothing |
+| every agent has a scripted upgrade path | `Makefile` carries `agents-version` and `agents-upgrade` (host agents), `templates/Makefile.template` carries `agents-version` (each with a `##` help comment), and `templates/Dockerfile.template` pins `OPENCODE_VERSION`, `CLAUDE_CODE_VERSION` and `CODEX_VERSION` to real versions that an installer uses — an unpinned agent is whatever the layer cache held, so two developers on one project silently run different agents |
 | make help lists the target names in a project that includes a file | Both Makefiles grep only the **first** makefile in `$(MAKEFILE_LIST)` — the variable holds every makefile make has read, and grep prefixes each match with the file it came from, so a project whose Makefile includes another file (`-include .env .env.local`) prints the file name where the target name should be, for every target. The check runs the shipped `help` recipe in a scratch makefile that includes a file and asserts the names come through |
 | the dev-up launcher starts the services the project names | `templates/scripts/dev-up.py.template` names the services an `up` starts in **one** list, and every `compose up` call reads it — the calls live in four different functions, so a project whose compose file also carries its application stack (the database, the migration job) would otherwise have to edit four call sites, and a missed one brings up half the stack. The check drives the launcher against a fake `docker` and reads the services it asks for |
 | the build context carries no local credentials | `templates/.dockerignore.template` excludes the local configuration (`.env`, `.env.*`, `.envrc`) and the per-checkout sandbox state, matching what `templates/.gitignore.template` excludes — the whole workspace is handed to the Docker daemon as the build context, and one `COPY . .` puts a credential in an image layer, where deleting the file later does not remove it. The check *applies* the shipped patterns (a typo that excludes nothing cannot pass) and asserts the source is not swallowed |
@@ -169,12 +172,15 @@ Runs `scripts/validate.py`, which asserts:
 | instruction pairs are derived and complete | `INSTRUCTION_PAIRS` is discovered from disk (every `.opencode/instructions/*.md` and `.opencode/skills/*/SKILL.md`), so a new file is covered by the parity checks the moment it exists, and an orphaned template with no reference is reported — a hand-maintained map silently skips new files |
 | no build artifacts are tracked | `git ls-files` carries no build-artifact path (`__pycache__`, `node_modules`, `.pytest_cache`, `.venv`, `dist`, `.egg-info`, …) or bytecode suffix (`.pyc`, `.pyo`) — this repo tracked `scripts/__pycache__` once (#34), and `git add -f` defeats the ignore rule, so the tracked list is the only thing that settles it. Reports `skip` if `git` is unavailable |
 | base compose runs on any OS | `docker-compose.yml.template` defaults `HOST_UID`/`HOST_GID` inline, invokes the entrypoint through `/bin/bash`, and carries no host-only mount — a missing bind-mount source is fatal on Windows, and an exec-bit invocation fails there because a bind mount does not preserve it, so one absent `~/.config/gh` or one direct `./script` would break the single command this file exists to support |
-| agent overlay carries every host-only mount | `docker-compose.agent.yml.template` mounts every host path the base file dropped (`.config/gh`, `.opencode`, `.config/opencode`, `.gitconfig`) — splitting the mounts out only works if the overlay supplies them, and a mount that vanishes from both is an agent that starts silently without credentials |
+| agent overlay carries every host-only mount and no agent | `docker-compose.agent.yml.template` mounts `.config/gh` and `.gitconfig`, and mounts no agent binary, config or login from the host — a host binary only executes in the Linux container when the host is Linux (the agent was unavailable on macOS and Windows), and a host login mounted in is shared with every project |
 | mount points belong to the runtime user | The shipped Dockerfile creates every mount destination the shipped compose files use — the named volumes' own paths, and the parent of every bind mount inside the runtime user's home — and chowns them to `$HOST_UID:$HOST_GID`. Docker creates a destination the image does not contain **as root**, and the container runs as `$HOST_UID`, so the agent dies with `EACCES: permission denied, mkdir '/home/devuser/.cache/opencode'` and the build fails with `mkdir /go/pkg/mod/cache: permission denied` — both inside a container that still reports `Up`. The three sandboxes that adopted this library shipped with the sandbox never run; this is the check that says so |
-| cross-platform launcher ships for native Windows | `dev-up.py.template` exists, detects Linux binaries by ELF magic, and references the agent overlay; `dev-up.ps1.template` references it. Native Windows has no POSIX shell, so the Makefile cannot serve it, and mounting a macOS/Windows binary would fail later with `exec format error` instead of at the preflight |
+| cross-platform launcher ships for native Windows | `dev-up.py.template` exists, merges the agent overlay, and passes the host identity; `dev-up.ps1.template` references it. Native Windows has no POSIX shell, so the Makefile cannot serve it |
 | line endings are pinned and self-detected | Both `.gitattributes` files force LF, and the entrypoint's CRLF guard precedes the `set -euo pipefail` it protects, is tagged line by line, and is preceded by nothing but comments — `.gitattributes` only applies when git *writes* a file, so a stale tree keeps CRLF while `git status` stays clean, and bash cannot parse a command line ending in `\r` |
 | sandbox rc writes the title only to a terminal | `templates/scripts/dev-sandbox-rc.sh.template` guards both `__sandbox_set_title` definitions (zsh and bash) with `[ -t 1 ]` — the rc is sourced by *login* shells too, so `bash -lc`/`zsh -lc` run the non-interactive branch, and an unguarded write puts the OSC title escape at the start of whatever that command printed |
-| agent gate never blocks sandbox startup | `dev-up` depends on `preflight` only, `preflight` contains no `test -x`, and only `dev-opencode` requires the Linux binary — the regression this guards is a startup gate on an opencode binary that cannot exist on Windows or macOS, which made `make dev-up` fail there while looking like a missing dependency |
+| agent gate never blocks sandbox startup | `dev-up` depends on no agent target and `preflight` contains no `test -x` — the regression this guards is a startup gate on an opencode binary that could not exist on Windows or macOS, which made `make dev-up` fail there while looking like a missing dependency |
+| agent logins persist in volumes | The dev service mounts a named, declared volume at each agent's state directory (`~/.local/share/opencode`, `~/.claude`, `~/.codex`), the image sets `CLAUDE_CONFIG_DIR` into `~/.claude`, and no compose file passes an agent API key — `dev-up` re-creates the container, so a login in its writable layer is lost on every start and the developer pastes the key again each time, with nothing reporting it as a defect |
+| every agent has a plain and an auto target | `templates/Makefile.template` defines `<AGENT>_CMD` and a different `<AGENT>_AUTO_CMD` for opencode, claude and codex, with `dev-<agent>`/`dev-<agent>-auto` through one `dev-agent` recipe and `<agent>`/`<agent>-auto` shortcuts; the launcher is driven against a fake `docker` for all six and must exec that agent, auto differing from plain — an agent one entry point lacks is unavailable to half the hosts |
+| Claude Code reads the shared rules | `CLAUDE.md` and its template import `@AGENTS.md` and every instruction file, and `.claude/settings.json` in both tiers denies Read/Edit of `.env`, `.env.*`, `.envrc` and the environment-dumping Bash commands — Claude Code reads only `CLAUDE.md`, so an instruction file it does not import reaches every agent but Claude, silently |
 | dev-up does not rebuild and dev-restart exists | `templates/Makefile.template`'s `dev-up` carries no `--build` and touches the entrypoint's start marker, `dev-down` uses `$(COMPOSE_UP)`, `dev-restart` runs `dev-down` then `dev-up` through `$(MAKE)`, and a `%:` catch-all fails an unknown goal — a start that rebuilds is a rebuild command wearing a start's name (eznit #103), and a run that exits 0 without doing anything sends the caller to debug state that never changed (eznit #104). `dev-up.py.template` is held to the same rule because native Windows has no Makefile |
 | README template documents per-platform commands | `templates/README.md.template` names WSL2, the `dev-up.py` launcher, the OS-independent `docker compose up` path, and the `git reset --hard` CRLF remedy, with a Troubleshooting TOC entry — without it a Windows or macOS reader follows the POSIX quick start, hits a `make` error, and has no documented alternative |
 | branch gate enforces the documented branch model | `templates/.github/workflows/branch-gate.yml.template` accepts every branch type `AGENTS.md` documents, requires the issue number in the branch name, and lets `dev` target `main` — the release pull request's head branch *is* `dev`, so a gate demanding a `release/` prefix blocks the library's own release flow, and a port of the reference project's `feature\|fix\|hotfix` regex rejects every `feat/` branch the library documents |
@@ -204,7 +210,15 @@ python3 -c "import json; json.load(open('templates/opencode.json.template'))"
 
 ## Runtime Environment
 
-The AI agent (opencode) runs at the workspace root (no devcontainer required for this repository).
+The AI agent runs at the workspace root, on the host (this repository has no sandbox). Any supported agent works and follows the same rules:
+
+| Agent | Reads | Start (auto mode) |
+|---|---|---|
+| opencode | `AGENTS.md`, `opencode.json` (loads `.opencode/instructions/*.md`) | `make dev` |
+| Claude Code | `CLAUDE.md` (imports `AGENTS.md` and the instructions), `.claude/settings.json` | `make dev AGENT=claude` |
+| Codex | `AGENTS.md` — read `.opencode/instructions/*.md` at session start | `make dev AGENT=codex` |
+
+`make agents-version` and `make agents-upgrade` cover all three. `.opencode/` is where the shared instructions, skills and memory live — it is not a statement about which agent runs. Claude Code's deny list cannot carve `.env.example` out of `.env.*` (a deny always beats an allow there), so under Claude ask before reading it.
 
 ### What the agent CAN do
 

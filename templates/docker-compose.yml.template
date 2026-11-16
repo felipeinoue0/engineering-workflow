@@ -63,6 +63,18 @@ services:
       # "mount points" block) — `make check` fails if one is missing.
       # - gomodcache:/go/pkg/mod
       # - gocache:/home/devuser/.cache/go-build
+      #
+      # The AI agents' own state — the login each one asks for on first run (an
+      # API key you paste, or an account you sign in with), plus its sessions.
+      # The agent writes it here itself; nothing is mounted from the host and no
+      # credential passes through this file. Named volumes outlive the
+      # container, so `dev-up` (which re-creates it), `dev-restart` and
+      # `dev-build` keep you signed in. Only `make reset` (`down --volumes`)
+      # wipes them. Compose prefixes the names with the project name, so every
+      # project keeps its own logins.
+      - opencode-data:/home/devuser/.local/share/opencode
+      - claude-config:/home/devuser/.claude
+      - codex-home:/home/devuser/.codex
     tty: true
     stdin_open: true
 
@@ -93,8 +105,11 @@ services:
 #     timeout: 3s
 #     retries: 5
 
-# volumes:
-#   pgdata:
-#   # Declared alongside the optional cache volumes above.
-#   gomodcache:
-#   gocache:
+volumes:
+  opencode-data:
+  claude-config:
+  codex-home:
+  # Optional: uncomment alongside the services and caches above that use them.
+  # pgdata:
+  # gomodcache:
+  # gocache:
