@@ -141,6 +141,14 @@ separately: agents follow whatever `check` runs, so a check missing from it is
 a check nobody performs. Add every new check to the relevant component's
 `Makefile` or the top-level orchestration.
 
+Two gates stay outside `check` because each needs something `check` cannot
+assume, and both refuse loudly rather than skip: a Go component's `make race`
+(the race detector needs a C compiler) and `make vuln` (govulncheck needs the
+network). Run them before a release.
+
+`make setup` creates `.env` from `.env.example` the first time (mode 600) and
+never overwrites it afterwards.
+
 ### Releases (when the project ships a binary)
 
 A project that ships a downloadable binary publishes it from a **tag**, not from

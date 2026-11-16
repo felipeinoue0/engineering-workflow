@@ -254,7 +254,7 @@ template without filling these produces a valid-looking but silent no-op.
 | `<base-image>` | `Dockerfile.template` | Base image for your stack (e.g. `node:20-slim`, `python:3.12-slim`) |
 | `<install-command>` | `Dockerfile.template` | Dependency install command run at image build time |
 | `<sys-packages>` | `Dockerfile.template` | OS packages your project needs (commented out by default) |
-| `<host-port>`, `<container-port>` | `docker-compose.yml.template` | Ports to publish from the dev container; the host side is overridable via `HOST_PORT` so two sandboxes can run at once |
+| `<host-port>`, `<container-port>` | `docker-compose.yml.template`, `Makefile.template` (`<host-port>`; empty when nothing is published) | Ports to publish from the dev container; the host side is overridable via `HOST_PORT` so two sandboxes can run at once |
 | `<version>` | `docker-compose.yml.template` | Image tag for any infra service you enable |
 | `<license>`, `<license-name>` | `README.md.template` | The license the project ships — the badge slug (`MIT`) and the name in the license section (`MIT`), kept in step with the `LICENSE` file you copy |
 | `<year>`, `<copyright-holder>` | `LICENSE.template`, `LICENSE-APACHE.template`, `NOTICE.template` | The copyright year and the copyright holder |

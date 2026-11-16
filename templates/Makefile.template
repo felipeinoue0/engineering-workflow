@@ -14,7 +14,7 @@ COMPONENTS := <backend-directory> <frontend-directory>
 # itself recurses, and the recipe below refuses to do that.
 RELEASE_COMPONENT ?= <backend-directory>
 
-.PHONY: help check check-self check-local release release-guard clean \
+.PHONY: help check check-self check-local release release-guard clean setup check-port \
         dev-up dev-down dev-restart dev-shell dev-log dev-build reset \
         dev-agent dev-opencode dev-opencode-auto dev-claude dev-claude-auto dev-codex dev-codex-auto \
         opencode opencode-auto claude claude-auto codex codex-auto agents-version \
@@ -173,6 +173,22 @@ screenshots: ## Capture README screenshots into docs/screenshots/ (needs the app
 	@command -v node >/dev/null 2>&1 || { echo "ERROR: node not found — the screenshot harness needs Node + Playwright (one-time: npx playwright install chromium --with-deps)" >&2; exit 1; }
 	@node $(SCREENSHOTS_SCRIPT)
 
+# Creates the local `.env` from `.env.example`, ONCE. It never overwrites: a
+# second run is how a filled-in `.env` would otherwise be replaced by the
+# placeholders. The file holds secrets, so it is created owner-only (600). It is
+# gitignored; only the example is committed.
+ENV_EXAMPLE ?= .env.example
+
+setup: ## Create .env from .env.example (once; never overwrites)
+	@if [ ! -f "$(ENV_EXAMPLE)" ]; then \
+	  echo "[setup] no $(ENV_EXAMPLE) — this project needs no local configuration."; \
+	elif [ -f .env ]; then \
+	  echo "[setup] .env already exists — leaving it alone."; \
+	else \
+	  ( umask 077 && cp "$(ENV_EXAMPLE)" .env ) && chmod 600 .env \
+	    && echo "[setup] created .env from $(ENV_EXAMPLE) — replace its placeholder values."; \
+	fi
+
 clean: ## Remove build and cache artifacts
 	@echo "cleaning"
 	# Remove the artifacts your project actually generates — substitute here.
@@ -181,7 +197,24 @@ clean: ## Remove build and cache artifacts
 # Refuses to start as root, and pre-creates the read-only mount sources the
 # agent overlay needs. Missing mount sources are fatal on Windows and create
 # root-owned directories on Linux, so they are created here rather than assumed.
-preflight: check-identity prepare-agent-mounts
+preflight: check-identity check-port prepare-agent-mounts
+
+# The host port the sandbox publishes — the same default as docker-compose.yml,
+# overridable the same way (`HOST_PORT=8081 make dev-up`). Leave it empty when
+# the sandbox publishes no port (a CLI, a pure client): the probe then skips.
+HOST_PORT ?= <host-port>
+
+# A host port held by another process makes Compose fail half-way through the
+# start, with a Docker networking error that does not name the port's owner —
+# and can leave the container with no network at all. Probe it first. The
+# sandbox itself holding the port is fine (that is a running dev-up).
+check-port:
+	@if [ -n "$(HOST_PORT)" ] && [ -z "$$($(COMPOSE_UP) ps -q dev 2>/dev/null)" ] \
+	   && bash -c 'exec 3<>/dev/tcp/127.0.0.1/$(HOST_PORT)' 2>/dev/null; then \
+	  echo "ERROR: host port $(HOST_PORT) is already in use by another program." >&2; \
+	  echo "       Free it, or start on another port: HOST_PORT=<free-port> make dev-up" >&2; \
+	  exit 1; \
+	fi
 
 check-identity:
 	@test "$(HOST_UID)" != "0" || { echo "ERROR: refusing to run the dev sandbox as UID 0; repair workspace ownership or set HOST_UID to the host user." >&2; exit 1; }

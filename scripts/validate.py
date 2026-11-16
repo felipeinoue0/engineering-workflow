@@ -21,6 +21,7 @@ import re
 import subprocess
 import shlex
 import shutil
+import socket
 import sys
 import os
 import glob
@@ -155,7 +156,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/ISSUE_TEMPLATE/bug_report.md.template": ["<your-github-username>"],
     "templates/.github/ISSUE_TEMPLATE/feature_request.md.template": ["<your-github-username>"],
     "templates/dependabot.yml.template": ["<backend-directory>", "<frontend-directory>"],
-    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>", "<start-marker>"],
+    "templates/Makefile.template": ["<backend-directory>", "<frontend-directory>", "<start-marker>", "<host-port>"],
     "templates/docker-compose.yml.template": ["<project-name>", "<host-port>", "<container-port>", "<version>", "<db-user>", "<db-password>", "<db-name>", "<db-host-port>", "<redis-host-port>"],
     "templates/Dockerfile.template": ["<base-image>", "<install-command>", "<sys-packages>"],
     "templates/.opencode/agents/backend.md.template": ["<backend-directory>"],
@@ -3497,6 +3498,105 @@ def check_doctor_ships() -> list[str]:
     return failures
 
 
+def check_go_fragment_has_race_and_vuln() -> list[str]:
+    """The Go fragment must carry a race gate and a pinned vulnerability scan, both fail-loud.
+
+    cthrone grew `race` and eznit grew `vuln` on their own; a copied Go project
+    started without either. Both live outside `check` (the race detector needs a
+    C compiler, the scan needs the network), so each must refuse loudly when it
+    cannot run — a gate that skips reads as green. The scanner is pinned: a
+    `@latest` scanner is a different tool on every run, so its result cannot be
+    reproduced.
+    """
+    failures: list[str] = []
+    rel = "templates/components/makefile.component-go"
+    path = ROOT / rel
+    if not path.exists():
+        return [f"{rel}: missing"]
+    text = path.read_text()
+    race = makefile_recipe(text, "race") or ""
+    vuln = makefile_recipe(text, "vuln") or ""
+    if not re.search(r"^race:.*## ", text, re.M) or "go test -race" not in race:
+        failures.append(f"{rel}: no documented `race` target running `go test -race`")
+    elif "exit 1" not in race:
+        failures.append(f"{rel}: `race` does not exit 1 when it cannot run — a skipped race gate reads as green")
+    if not re.search(r"^vuln:.*## ", text, re.M) or "govulncheck@$(GOVULNCHECK_VERSION)" not in vuln:
+        failures.append(f"{rel}: no documented `vuln` target running govulncheck at $(GOVULNCHECK_VERSION)")
+    elif "exit 1" not in vuln:
+        failures.append(f"{rel}: `vuln` does not exit 1 when go is missing")
+    pin = re.search(r"^GOVULNCHECK_VERSION \?= (\S+)$", text, re.M)
+    if not pin or not re.fullmatch(r"v\d+\.\d+\.\d+", pin.group(1)):
+        failures.append(f"{rel}: GOVULNCHECK_VERSION is not pinned to a vX.Y.Z version")
+    return failures
+
+
+def check_setup_and_port_preflight_behave() -> list[str]:
+    """`make setup` must never overwrite `.env`, and `preflight` must refuse a taken port.
+
+    Both run for real, in a scratch directory, because the property is
+    behaviour: `setup` run twice must keep a filled-in `.env` (a second copy is
+    how the secrets are replaced by placeholders) and create it owner-only; and
+    a host port bound by another process must stop the start with the port's
+    number and the HOST_PORT override, before Compose fails half-way with a
+    networking error that names neither.
+    """
+    if os.name == "nt" or shutil.which("make") is None or shutil.which("bash") is None:
+        return []
+    failures: list[str] = []
+    makefile = (ROOT / "templates/Makefile.template").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "Makefile").write_text(makefile)
+        (work / ".env.example").write_text("API_KEY=<placeholder>\n")
+
+        def make(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["make", "-s", *args], cwd=work, capture_output=True, text=True, timeout=60,
+                env={**os.environ, "HOST_HOME": str(work), "HOME": str(work)},
+            )
+
+        first = make("setup")
+        env_file = work / ".env"
+        if first.returncode != 0 or not env_file.exists():
+            failures.append(f"templates/Makefile.template: `make setup` did not create .env: {first.stderr.strip()[:160]}")
+        else:
+            if env_file.stat().st_mode & 0o077:
+                failures.append("templates/Makefile.template: `make setup` created .env readable by others — it holds secrets (want 600)")
+            env_file.write_text("API_KEY=real-value\n")
+            make("setup")
+            if env_file.read_text() != "API_KEY=real-value\n":
+                failures.append("templates/Makefile.template: a second `make setup` overwrote a filled-in .env")
+
+        # A fake docker: `ps` reports no running sandbox, so the probe applies.
+        bindir = work / "bin"
+        bindir.mkdir()
+        (bindir / "docker").write_text("#!/bin/sh\nexit 0\n")
+        (bindir / "docker").chmod(0o755)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
+            held.bind(("127.0.0.1", 0))
+            held.listen(1)
+            port = held.getsockname()[1]
+            proc = subprocess.run(
+                ["make", "-s", "check-port", f"HOST_PORT={port}"], cwd=work, capture_output=True,
+                text=True, timeout=60,
+                env={**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"},
+            )
+        if proc.returncode == 0:
+            failures.append(f"templates/Makefile.template: `check-port` passed while port {port} was taken")
+        elif str(port) not in proc.stderr or "HOST_PORT=" not in proc.stderr:
+            failures.append("templates/Makefile.template: `check-port` refused without naming the port and the HOST_PORT override")
+        free = subprocess.run(
+            ["make", "-s", "check-port", "HOST_PORT="], cwd=work, capture_output=True, text=True, timeout=60,
+            env={**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"},
+        )
+        if free.returncode != 0:
+            failures.append("templates/Makefile.template: `check-port` fails with an empty HOST_PORT — a sandbox that publishes no port must start")
+        header = next((l for l in makefile.splitlines() if l.startswith("preflight:")), "")
+        if "check-port" not in header:
+            failures.append("templates/Makefile.template: `preflight` does not run `check-port`")
+    return failures
+
+
 def _python_function_body(source: str, name: str) -> str | None:
     """Return the indented body of a top-level `def name(...)` in *source*.
 
@@ -5070,6 +5170,8 @@ CHECKS = [
     ("agents upgrade in one command", check_agents_upgrade_in_one_command),
     ("a stale dev image is refused", check_stale_dev_image_is_refused),
     ("doctor reports every login without printing one", check_doctor_ships),
+    ("Go fragment has race and vuln gates", check_go_fragment_has_race_and_vuln),
+    ("setup never overwrites and preflight refuses a taken port", check_setup_and_port_preflight_behave),
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
 
