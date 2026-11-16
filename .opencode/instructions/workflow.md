@@ -123,6 +123,12 @@ Post these comments automatically — no user prompting required:
   ```
 - Branch types: `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `ci/`
 - Examples: `feat/42-skill-timeout`, `fix/17-voice-io-error`, `refactor/31-schema-validation`
+- **Create the issue and the branch before the first edit**, not before the
+  first commit. If a commit lands on `dev` by mistake and was not pushed:
+  `git branch <type>/<issue-number>-<slug>`, `git reset --hard origin/dev`,
+  `git checkout <type>/<issue-number>-<slug>` — the commit moves to the branch.
+- Check `git branch --show-current` before every commit: a merge can leave you
+  on `dev`.
 - The branch implements the issue created in step 1 (or multiple related issues)
 
 ### PR scope
@@ -143,6 +149,10 @@ Post these comments automatically — no user prompting required:
   ```
 - Use conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`
 - Include a body for non-trivial changes (what and why)
+- **Stage every file the change touched** and read `git status --short` before
+  committing — an edit left unstaged is wiped by the next `git reset --hard`.
+- **Check a scripted edit took effect.** A `sed`/Python replace whose anchor does
+  not match is a silent no-op; grep the file for the new text afterwards.
 - Do NOT create issues/PRs from subagents — that responsibility stays with the primary agent
 
 ### 4. Test (local only — CI does not run on feature branches)
@@ -155,6 +165,12 @@ Post these comments automatically — no user prompting required:
   container, contrast failure, a dark theme that only works in light) while every
   test is green. See `testing.md` → "Visual checks" for the cadence and which
   artifact the change needs.
+- **Never chain a push or a merge to a gate with `;`.** `make check; gh pr merge`
+  merges on a red gate, because `;` ignores the status. Use `&&`, or run the
+  gate, read the result, and only then merge.
+- **Memory is not evidence.** Session memory can be a milestone behind. Before
+  acting on it, read the branch, the PR and the file; for a release, `gh release
+  view <tag>` is the answer, not the note that says it shipped.
 - CI only validates on `dev` → `main` PRs — local testing is your gate
 
 ### 5. Push & PR (feature branch → dev)
