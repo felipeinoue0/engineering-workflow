@@ -144,7 +144,7 @@ Full contract: `docs/openapi.yaml` (or `docs/api.md`).
 
 - <runtime and version, e.g. Go 1.22 / Node 20 / Docker>
 - `make` (all commands below are Make targets)
-- Nothing for the AI agents: opencode, Claude Code and Codex are installed in the dev image. `make claude-auto` (or `opencode-auto`, `codex-auto`) starts one; it asks for its login once and keeps it in a Docker volume
+- Nothing for the AI agents: opencode, Claude Code and Codex are installed in the dev image. `make claude-auto` (or `opencode-auto`, `codex-auto`) starts one; it asks for its login once and keeps it in a Docker volume. `make claude-upgrade` (or `agents-upgrade`) moves an agent to its latest release, and `make doctor` checks Docker, the image and every login at once
 
 > **Demo, on any OS**: `docker compose up` starts the project with **no host
 > prerequisites beyond Docker** — no Make, no Python, no opencode. Every value

@@ -18,6 +18,7 @@ RELEASE_COMPONENT ?= <backend-directory>
         dev-up dev-down dev-restart dev-shell dev-log dev-build reset \
         dev-agent dev-opencode dev-opencode-auto dev-claude dev-claude-auto dev-codex dev-codex-auto \
         opencode opencode-auto claude claude-auto codex codex-auto agents-version \
+        agents-upgrade opencode-upgrade claude-upgrade codex-upgrade doctor check-image image-inputs-hash \
         preflight prepare-agent-mounts screenshots
 
 # README/docs screenshot harness. Ships from day one (see scripts/screenshots.mjs);
@@ -73,6 +74,26 @@ AGENT_ARGS        ?=
 # `prepare-agent-mounts` creates both sources first, so it is always merged.
 COMPOSE_UP := docker compose -f docker-compose.yml -f docker-compose.agent.yml
 
+# Python runs the agent-pin helper (`agents-upgrade`). Starting the sandbox
+# never needs it. Resolved with fallbacks: a Windows Python often provides only
+# `python` or the `py` launcher.
+PYTHON ?= $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || command -v py 2>/dev/null)
+
+# --- Is the dev image current? -----------------------------------------------
+# `dev-up` does not rebuild, so an edited Dockerfile keeps running the old image
+# until someone remembers `make dev-build`. The image therefore carries a label
+# with a hash of the files it was built from, and the entry points refuse an
+# image whose label does not match the files on disk.
+#
+# IMAGE_INPUTS lists the Dockerfile and EVERY file it COPYs. Add a file here
+# when you add a COPY — `make check` compares the two. The hash is the first 16
+# hex digits of SHA-256 over the files in this order; scripts/dev-up.py computes
+# the same value, so both entry points agree on what "current" means.
+IMAGE_INPUTS ?= Dockerfile scripts/dev-sandbox-rc.sh
+IMAGE_INPUTS_HASH = $(shell cat $(IMAGE_INPUTS) 2>/dev/null | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)
+# Compose names a built image `<project>-<service>`; the project is `name:`.
+DEV_IMAGE ?= $(shell sed -n 's/^name:[[:space:]]*//p' docker-compose.yml | head -n 1)-dev
+
 # Only the FIRST makefile in the list is grepped. `$(MAKEFILE_LIST)` holds
 # every makefile make has read, and grep prefixes each matching line with the
 # file it came from — so a project whose Makefile includes another file
@@ -86,7 +107,9 @@ help:
 	@printf '  %s\n' "entrypoint change. dev-restart is dev-down followed by dev-up."
 	@printf '\n  %s\n' "Agents: make opencode | claude | codex, each with an -auto variant."
 	@printf '  %s\n' "Each asks for its login once per project and keeps it in a volume;"
-	@printf '  %s\n' "only make reset (down --volumes) signs them out."
+	@printf '  %s\n' "only make reset (down --volumes) signs them out. make agents-upgrade"
+	@printf '  %s\n' "(or claude-upgrade, ...) moves them to the latest release; make doctor"
+	@printf '  %s\n' "checks everything at once."
 
 # Every component's checks run, and every failure is collected. The exit
 # status of a `for` loop is the status of its LAST iteration, so a backend
@@ -166,13 +189,81 @@ check-identity:
 prepare-agent-mounts:
 	@mkdir -p "$(HOST_HOME)/.config/gh" && touch "$(HOST_HOME)/.gitconfig"
 
-# The versions the RUNNING sandbox has. They are pinned in Dockerfile.template
-# (OPENCODE_VERSION, CLAUDE_CODE_VERSION, CODEX_VERSION): to upgrade, bump the
-# pin and run `make dev-build`. The logins live in volumes, so a rebuild keeps
-# them.
-agents-version: ## Print the agent versions inside the dev sandbox
+# Refuses a dev image that was built from different files than the ones on
+# disk (see IMAGE_INPUTS). A missing image is built — by `dev-build`, so it
+# carries the label. A mismatch is an error, not a rebuild: `dev-up` never
+# rebuilds behind your back, it tells you to.
+check-image:
+	@have="$$(docker image inspect --format '{{ index .Config.Labels "dev.image-inputs" }}' '$(DEV_IMAGE)' 2>/dev/null || true)"; \
+	if [ -z "$$have" ]; then \
+	  echo "[sandbox] no dev image yet — building it (this runs once)."; \
+	  $(MAKE) --no-print-directory dev-build; \
+	elif [ "$$have" != "$(IMAGE_INPUTS_HASH)" ]; then \
+	  echo "ERROR: the dev image is out of date: it was not built from the current $(IMAGE_INPUTS)." >&2; \
+	  echo "       (an edited Dockerfile, a bumped agent or toolchain pin, or an image built outside make dev-build)" >&2; \
+	  echo "       Rebuild it: make dev-build   — agent logins are kept, they live in volumes." >&2; \
+	  exit 1; \
+	fi
+
+# The value the image label is compared with. Printed for the launcher parity
+# check and for debugging a mismatch.
+image-inputs-hash:
+	@echo "$(IMAGE_INPUTS_HASH)"
+
+# What the RUNNING sandbox has: each agent's version and whether it is signed
+# in, then (with Python) each pin next to the vendor's latest release.
+agents-version: ## Show agent versions and logins in the sandbox, and the latest releases
 	@test -n "$$($(COMPOSE_UP) ps -q dev 2>/dev/null)" || { echo "ERROR: the dev sandbox is not running — start it with 'make dev-up'." >&2; exit 1; }
-	@$(COMPOSE_UP) exec -T dev bash -lc 'for a in opencode claude codex; do printf "%-9s " "$$a"; if command -v "$$a" >/dev/null; then "$$a" --version 2>&1 | head -n 1; else echo "not installed (SANDBOX_AGENTS in the Dockerfile)"; fi; done'
+	@$(COMPOSE_UP) exec -T dev bash /workspace/scripts/agents-status.sh
+	@if [ -n "$(PYTHON)" ]; then echo; $(PYTHON) scripts/agents-pin.py show; fi
+
+# Upgrading an agent = rewrite its pin in the Dockerfile to the vendor's latest
+# release (or AGENT_VERSION=X.Y.Z for one agent), rebuild, and re-create a
+# running sandbox on the new image. The pin change is an ordinary diff to
+# commit, so the whole project moves together. Logins live in volumes and
+# survive all of it.
+AGENTS_TO_UPGRADE ?=
+AGENT_VERSION ?=
+
+agents-upgrade: preflight ## Upgrade every agent to its latest release (keeps logins)
+	@test -n "$(PYTHON)" || { echo "ERROR: agents-upgrade needs python3 on the host to look up and rewrite the pins." >&2; exit 1; }
+	@$(PYTHON) scripts/agents-pin.py bump $(AGENTS_TO_UPGRADE) $(if $(AGENT_VERSION),--version $(AGENT_VERSION))
+	@$(MAKE) --no-print-directory dev-build
+	@if [ -n "$$($(COMPOSE_UP) ps -q dev 2>/dev/null)" ]; then \
+	  echo "[agents] re-creating the running sandbox on the new image (logins are kept)..."; \
+	  token="$$(scripts/resolve-gh-token.sh 2>/dev/null)"; \
+	  GH_TOKEN="$$token" GITHUB_TOKEN="$$token" $(COMPOSE_UP) up -d --force-recreate dev; \
+	  $(MAKE) --no-print-directory agents-version; \
+	fi
+	@echo "[agents] commit the Dockerfile pin change so the whole project upgrades with you."
+
+opencode-upgrade: AGENTS_TO_UPGRADE = opencode
+opencode-upgrade: agents-upgrade ## Upgrade opencode in the sandbox (AGENT_VERSION=X.Y.Z to pin one)
+claude-upgrade: AGENTS_TO_UPGRADE = claude
+claude-upgrade: agents-upgrade ## Upgrade Claude Code in the sandbox (AGENT_VERSION=X.Y.Z to pin one)
+codex-upgrade: AGENTS_TO_UPGRADE = codex
+codex-upgrade: agents-upgrade ## Upgrade Codex in the sandbox (AGENT_VERSION=X.Y.Z to pin one)
+
+# One look at everything the sandbox depends on. A failed item names its fix.
+# Logins are checked by each agent's own status command (exit code only) — no
+# credential is ever printed.
+doctor: ## Check Docker, the dev image, the sandbox, the GitHub token and each agent's login
+	@status=0; \
+	ok()   { printf '  ok    %s\n' "$$1"; }; \
+	bad()  { printf '  FAIL  %s\n' "$$1"; status=1; }; \
+	note() { printf '  --    %s\n' "$$1"; }; \
+	if docker info >/dev/null 2>&1; then ok "Docker is running"; else bad "Docker is not reachable — start Docker Desktop or the docker service"; fi; \
+	have="$$(docker image inspect --format '{{ index .Config.Labels "dev.image-inputs" }}' '$(DEV_IMAGE)' 2>/dev/null || true)"; \
+	if [ -z "$$have" ]; then note "no dev image yet — make dev-up builds it"; \
+	elif [ "$$have" = "$(IMAGE_INPUTS_HASH)" ]; then ok "dev image is current"; \
+	else bad "dev image is out of date — make dev-build"; fi; \
+	if [ -n "$$(scripts/resolve-gh-token.sh 2>/dev/null)" ]; then ok "GitHub token available (gh works in the sandbox)"; \
+	else note "no GitHub token — gh auth login on the host"; fi; \
+	if [ -n "$$($(COMPOSE_UP) ps -q dev 2>/dev/null)" ]; then \
+	  ok "sandbox is running"; \
+	  $(COMPOSE_UP) exec -T dev bash /workspace/scripts/agents-status.sh || status=1; \
+	else note "sandbox is not running — make dev-up (agent logins are checked while it runs)"; fi; \
+	exit $$status
 
 # --- Sandbox lifecycle -------------------------------------------------------
 # HOST_UID/HOST_GID need no explicit export here: docker-compose.yml defaults
@@ -204,7 +295,7 @@ DEV_START_MARKER ?= <start-marker>
 # substitutions can disagree, and Compose re-creates a container whose
 # configuration differs from the running one — so a token on one command and
 # not the next restarts the sandbox seconds after it started.
-dev-up: preflight ## Start the dev sandbox (does not rebuild; see dev-build)
+dev-up: preflight check-image ## Start the dev sandbox (does not rebuild; see dev-build)
 	@printf '\n  starting the dev sandbox:\n'
 	@printf '  %s\n' "Ctrl-C stops the log stream — the containers keep running."
 	@printf '  %s\n' "Stop them with \"make dev-down\"."
@@ -224,7 +315,7 @@ dev-log: ## Tail dev sandbox logs
 # The only path that rebuilds an image. Run it after an edit to a Dockerfile,
 # the entrypoint, or a dependency manifest — `dev-up` deliberately does not.
 dev-build: check-identity ## Rebuild the dev image after Dockerfile/dependency changes
-	@$(COMPOSE_UP) build dev
+	@$(COMPOSE_UP) build --build-arg DEV_IMAGE_INPUTS=$(IMAGE_INPUTS_HASH) dev
 
 # The two halves are the real targets, run through $(MAKE) so this one cannot
 # drift from them: the marker removal in `dev-down` and the marker touch,
@@ -250,7 +341,7 @@ claude-auto: dev-claude-auto
 codex: dev-codex
 codex-auto: dev-codex-auto
 
-dev-shell: preflight ## Open a shell inside the dev sandbox
+dev-shell: preflight check-image ## Open a shell inside the dev sandbox
 	@$(COMPOSE_UP) exec dev bash || $(COMPOSE_UP) run --rm dev bash
 
 # One recipe for every agent; the targets below only choose AGENT_CMD (a
@@ -260,7 +351,7 @@ dev-shell: preflight ## Open a shell inside the dev sandbox
 # running sandbox is left alone, so an agent already working in it keeps its
 # session. The agent's exit status is the recipe's — no fallback re-runs it in
 # another shell when it exits non-zero.
-dev-agent: preflight
+dev-agent: preflight check-image
 	@test -n "$(AGENT_CMD)" || { echo "ERROR: run an agent target (make opencode, make claude-auto, ...), not dev-agent." >&2; exit 1; }
 	@if [ -z "$$($(COMPOSE_UP) ps -q dev 2>/dev/null)" ]; then \
 	  echo "[agent] starting the dev sandbox..."; \

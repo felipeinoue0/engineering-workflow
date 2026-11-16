@@ -42,6 +42,7 @@ arguments starts the project. This script is for development.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -386,6 +387,60 @@ def preflight() -> None:
     prepare_agent_mounts()
 
 
+# ---------------------------------------------------------------------------
+# Is the dev image current? (mirrors the Makefile's check-image)
+# ---------------------------------------------------------------------------
+
+# The Dockerfile and every file it COPYs — the SAME list, in the same order, as
+# IMAGE_INPUTS in the Makefile. `make check` compares the two hashes.
+IMAGE_INPUTS = ["Dockerfile", "scripts/dev-sandbox-rc.sh"]
+
+
+def image_inputs_hash() -> str:
+    """First 16 hex digits of SHA-256 over IMAGE_INPUTS, concatenated in order."""
+    digest = hashlib.sha256()
+    for rel in IMAGE_INPUTS:
+        path = REPO_ROOT / rel
+        if path.exists():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def dev_image_name() -> str:
+    """Compose names a built image `<project>-<service>`; the project is `name:`."""
+    compose = REPO_ROOT / "docker-compose.yml"
+    text = compose.read_text(encoding="utf-8") if compose.exists() else ""
+    # Without `name:`, Compose names the project after the directory.
+    match = re.search(r"^name:\s*(\S+)", text, re.M)
+    return f"{match.group(1) if match else REPO_ROOT.name}-{DEV_SERVICE}"
+
+
+def image_label() -> str:
+    """The image's `dev.image-inputs` label; empty when the image does not exist."""
+    require_docker()
+    result = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        ["docker", "image", "inspect", "--format",
+         '{{ index .Config.Labels "dev.image-inputs" }}', dev_image_name()],
+        capture_output=True, text=True, check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def check_image() -> None:
+    """Build a missing image; refuse a stale one by name (dev-up never rebuilds)."""
+    have = image_label()
+    if not have:
+        log("no dev image yet - building it (this runs once).")
+        if cmd_dev_build() != 0:
+            raise SystemExit(1)
+    elif have != image_inputs_hash():
+        error("the dev image is out of date: it was not built from the current "
+              + " ".join(IMAGE_INPUTS) + ".")
+        error("  (an edited Dockerfile, a bumped agent or toolchain pin, or an image built")
+        error("  outside dev-build) Rebuild it: dev-build - agent logins are kept in volumes.")
+        raise SystemExit(1)
+
+
 def touch_start_marker() -> None:
     """Create the entrypoint's opt-in marker before the container starts.
 
@@ -400,6 +455,7 @@ def touch_start_marker() -> None:
 
 def cmd_dev_up() -> int:
     preflight()
+    check_image()
     files = AGENT_COMPOSE
     touch_start_marker()
     up = run_compose(files, ["up", "-d", "--force-recreate", *DEV_SERVICES], with_github=True)
@@ -428,7 +484,9 @@ def cmd_dev_build() -> int:
     """Rebuild the dev image - the only path that does, mirroring `dev-build`."""
     preflight()
     files = AGENT_COMPOSE
-    return run_compose(files, ["build", *DEV_SERVICES]).returncode
+    return run_compose(
+        files, ["build", "--build-arg", f"DEV_IMAGE_INPUTS={image_inputs_hash()}", *DEV_SERVICES]
+    ).returncode
 
 
 def cmd_dev_log() -> int:
@@ -449,6 +507,7 @@ def cmd_dev_exec() -> int:
 def cmd_agent(name: str, mode: str, extra: list[str]) -> int:
     """Run one agent inside the sandbox, starting the sandbox if needed."""
     preflight()
+    check_image()
     ensure_sandbox_running()
 
     argv = [*AGENTS[name][mode], *extra]
@@ -473,9 +532,84 @@ def cmd_agent(name: str, mode: str, extra: list[str]) -> int:
 
 def cmd_shell() -> int:
     preflight()
+    check_image()
     ensure_sandbox_running()
     log("Dev sandbox shell - run an agent with: opencode | claude | codex")
     return run_compose(AGENT_COMPOSE, ["exec", DEV_SERVICE, "zsh"], with_github=True).returncode
+
+
+def _sandbox_running() -> bool:
+    return _ps_field(AGENT_COMPOSE, DEV_SERVICE, "State") == "running"
+
+
+def cmd_agents_version() -> int:
+    """Each agent's version and login in the sandbox, then the latest releases."""
+    require_docker()
+    if not _sandbox_running():
+        error("the dev sandbox is not running - start it with: dev-up")
+        return 1
+    status = run_compose(
+        AGENT_COMPOSE, ["exec", "-T", DEV_SERVICE, "bash", "/workspace/scripts/agents-status.sh"]
+    ).returncode
+    print()
+    pin = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "agents-pin.py"), "show"], check=False)
+    return status or pin.returncode
+
+
+def cmd_agents_upgrade(args: list[str]) -> int:
+    """Bump the pins (latest, or --version X.Y.Z for one agent), rebuild, re-create."""
+    preflight()
+    bump = subprocess.run(  # noqa: S603 - fixed script, validated arguments
+        [sys.executable, str(REPO_ROOT / "scripts" / "agents-pin.py"), "bump", *args], check=False
+    )
+    if bump.returncode != 0:
+        return bump.returncode
+    built = cmd_dev_build()
+    if built != 0:
+        return built
+    if _sandbox_running():
+        log("re-creating the running sandbox on the new image (logins are kept)...")
+        up = run_compose(AGENT_COMPOSE, ["up", "-d", "--force-recreate", *DEV_SERVICES], with_github=True)
+        if up.returncode != 0:
+            return up.returncode
+        cmd_agents_version()
+    log("commit the Dockerfile pin change so the whole project upgrades with you.")
+    return 0
+
+
+def cmd_doctor() -> int:
+    """Docker, the image, the token, the sandbox and each agent's login - one look."""
+    status = 0
+
+    def report(level: str, text: str) -> None:
+        print(f"  {level:<5} {text}")
+
+    docker_ok = bool(shutil.which("docker")) and subprocess.run(
+        ["docker", "info"], capture_output=True, check=False
+    ).returncode == 0
+    if docker_ok:
+        report("ok", "Docker is running")
+    else:
+        report("FAIL", "Docker is not reachable - start Docker Desktop or the docker service")
+        return 1
+    have = image_label()
+    if not have:
+        report("--", "no dev image yet - dev-up builds it")
+    elif have == image_inputs_hash():
+        report("ok", "dev image is current")
+    else:
+        report("FAIL", "dev image is out of date - dev-build")
+        status = 1
+    token, _source = resolve_gh_token()
+    report("ok" if token else "--", "GitHub token available" if token else "no GitHub token - gh auth login")
+    if _sandbox_running():
+        report("ok", "sandbox is running")
+        status |= run_compose(
+            AGENT_COMPOSE, ["exec", "-T", DEV_SERVICE, "bash", "/workspace/scripts/agents-status.sh"]
+        ).returncode
+    else:
+        report("--", "sandbox is not running - dev-up (agent logins are checked while it runs)")
+    return status
 
 
 def _shell_quote(value: str) -> str:
@@ -511,6 +645,12 @@ Commands:
   <agent>-auto [args...] The same agent in auto mode: opencode --auto,
                          claude --permission-mode auto, codex with no prompts
   shell                  Interactive shell in the dev container
+  agents-version         Each agent's version and login, and the latest releases
+  agents-upgrade [agent...] [--version X.Y.Z]
+                         Move the agents' pins to the latest release, rebuild,
+                         and re-create the sandbox (logins are kept)
+  <agent>-upgrade        The same for one agent (opencode/claude/codex-upgrade)
+  doctor                 Check Docker, the image, the token, and every login
   help                   Show this message
 
 Environment:
@@ -534,6 +674,8 @@ COMMANDS = {
     "dev-log": cmd_dev_log,
     "dev-exec": cmd_dev_exec,
     "shell": cmd_shell,
+    "agents-version": cmd_agents_version,
+    "doctor": cmd_doctor,
 }
 
 # `opencode`, `opencode-auto`, `claude`, ... — every agent, in both modes.
@@ -552,6 +694,14 @@ def main(argv: list[str]) -> int:
     if command in AGENT_COMMANDS:
         name, mode = AGENT_COMMANDS[command]
         return cmd_agent(name, mode, rest)
+    if command == "agents-upgrade":
+        return cmd_agents_upgrade(rest)
+    if command.endswith("-upgrade") and command[: -len("-upgrade")] in AGENTS:
+        return cmd_agents_upgrade([command[: -len("-upgrade")], *rest])
+    if command == "image-inputs-hash":
+        # Hidden: printed for the Makefile parity check.
+        print(image_inputs_hash())
+        return 0
     if command not in COMMANDS:
         error(f"unknown command '{command}'.")
         print(HELP, end="")

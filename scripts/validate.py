@@ -24,6 +24,7 @@ import shutil
 import sys
 import os
 import glob
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -193,6 +194,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
 GENERIC_TEMPLATES = {
     "templates/.gitignore.template",
     "templates/CLAUDE.md.template",
+    "templates/scripts/agents-pin.py.template",
+    "templates/scripts/agents-status.sh.template",
     "templates/.claude/settings.json.template",
     "templates/.gitattributes.template",
     "templates/.opencode/.gitignore",
@@ -3319,6 +3322,181 @@ def check_claude_code_reads_the_shared_rules() -> list[str]:
     return failures
 
 
+def check_agents_upgrade_in_one_command() -> list[str]:
+    """Upgrading an agent in the sandbox must be one command, and the pin helper must be safe.
+
+    An upgrade is: look up the vendor's latest release, rewrite the Dockerfile
+    pin, rebuild, re-create the sandbox. Done by hand, nobody does it, and the
+    pins rot. Each agent needs `make <agent>-upgrade` (plus `agents-upgrade`
+    for all), and the launcher the same, or native Windows has no path.
+
+    The helper is driven against a scratch Dockerfile: pinning one agent must
+    change that agent's ARG and nothing else, and a non-version (`latest`)
+    must be refused — a pin that is not a version is the unpinned image this
+    whole scheme exists to avoid.
+    """
+    failures: list[str] = []
+    rel = "templates/Makefile.template"
+    text = (ROOT / rel).read_text() if (ROOT / rel).exists() else ""
+    upgrade = makefile_recipe(text, "agents-upgrade") or ""
+    if not re.search(r"^agents-upgrade:.*## ", text, re.M):
+        failures.append(f"{rel}: no documented `agents-upgrade` target")
+    for needle, why in (
+        ("agents-pin.py bump", "it does not rewrite the pins"),
+        ("dev-build", "it does not rebuild the image"),
+        ("--force-recreate", "a running sandbox keeps the old image"),
+    ):
+        if needle not in upgrade:
+            failures.append(f"{rel}: `agents-upgrade` lacks `{needle}` — {why}")
+    for agent in AGENT_NAMES:
+        if not re.search(rf"^{agent}-upgrade:\s*AGENTS_TO_UPGRADE\s*=\s*{agent}\s*$", text, re.M):
+            failures.append(f"{rel}: `{agent}-upgrade` does not set AGENTS_TO_UPGRADE = {agent}")
+        if not re.search(rf"^{agent}-upgrade:\s*agents-upgrade\b.*## ", text, re.M):
+            failures.append(f"{rel}: `{agent}-upgrade` does not run `agents-upgrade` (with a `##` help)")
+
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    launcher = (ROOT / launcher_rel).read_text() if (ROOT / launcher_rel).exists() else ""
+    if 'command == "agents-upgrade"' not in launcher or 'endswith("-upgrade")' not in launcher:
+        failures.append(f"{launcher_rel}: no `agents-upgrade` / `<agent>-upgrade` commands — native Windows cannot upgrade")
+
+    helper_rel = "templates/scripts/agents-pin.py.template"
+    helper = ROOT / helper_rel
+    dockerfile = ROOT / "templates/Dockerfile.template"
+    if not helper.exists():
+        return failures + [f"{helper_rel}: missing"]
+    helper_text = helper.read_text()
+    for agent, arg in zip(AGENT_NAMES, AGENT_VERSION_ARGS):
+        if f'"{agent}": ("{arg}"' not in helper_text:
+            failures.append(f"{helper_rel}: does not map `{agent}` to `{arg}`")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "agents-pin.py").write_text(helper_text)
+        (work / "Dockerfile").write_text(dockerfile.read_text())
+        before = (work / "Dockerfile").read_text()
+
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "scripts/agents-pin.py", *args],
+                cwd=work, capture_output=True, text=True, timeout=60,
+            )
+
+        proc = run("bump", "claude", "--version", "9.8.7")
+        after = (work / "Dockerfile").read_text()
+        changed = [
+            (a, b) for a, b in zip(before.splitlines(), after.splitlines()) if a != b
+        ]
+        if proc.returncode != 0:
+            failures.append(f"{helper_rel}: `bump claude --version 9.8.7` failed: {proc.stderr.strip()[:160]}")
+        elif changed != [(next(l for l in before.splitlines() if l.startswith("ARG CLAUDE_CODE_VERSION=")),
+                          "ARG CLAUDE_CODE_VERSION=9.8.7")]:
+            failures.append(f"{helper_rel}: pinning claude changed {changed!r} — exactly its ARG must change")
+        refused = run("bump", "claude", "--version", "latest")
+        if refused.returncode == 0 or "CLAUDE_CODE_VERSION=latest" in (work / "Dockerfile").read_text():
+            failures.append(f"{helper_rel}: accepted `--version latest` — a pin must be a version")
+    return failures
+
+
+def check_stale_dev_image_is_refused() -> list[str]:
+    """The entry points must refuse a dev image built from other files than the ones on disk.
+
+    `dev-up` does not rebuild (on purpose), so an edited Dockerfile — an agent pin
+    bump, a toolchain bump — keeps running the OLD image, and the failure shows up
+    later as something else: eznit's API died inside the log stream with
+    `go.mod requires go >= X` (#322 there). The image carries a label with a hash
+    of its inputs; `dev-build` sets it and `dev-up` and the agent targets compare it.
+
+    Three things keep that honest: IMAGE_INPUTS must name every file the
+    Dockerfile COPYs (a missing one is an edit the label cannot see), the
+    Makefile and the launcher must compute the SAME hash (or each entry point
+    calls the other's image stale), and the start targets must run the check.
+    """
+    failures: list[str] = []
+    dockerfile_rel = "templates/Dockerfile.template"
+    makefile_rel = "templates/Makefile.template"
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    dockerfile = (ROOT / dockerfile_rel).read_text()
+    makefile = (ROOT / makefile_rel).read_text()
+    launcher = (ROOT / launcher_rel).read_text()
+
+    if not re.search(r"^ARG DEV_IMAGE_INPUTS=", dockerfile, re.M) or \
+            'LABEL dev.image-inputs="${DEV_IMAGE_INPUTS}"' not in dockerfile:
+        failures.append(f"{dockerfile_rel}: no `ARG DEV_IMAGE_INPUTS` + `LABEL dev.image-inputs` — the image cannot say what it was built from")
+    build = makefile_recipe(makefile, "dev-build") or ""
+    if "--build-arg DEV_IMAGE_INPUTS=$(IMAGE_INPUTS_HASH)" not in build:
+        failures.append(f"{makefile_rel}: `dev-build` does not pass DEV_IMAGE_INPUTS — every image reads as stale")
+    for target in ("dev-up", "dev-agent", "dev-shell"):
+        header = next((l for l in makefile.splitlines() if re.match(rf"^{target}:", l)), "")
+        if "check-image" not in header:
+            failures.append(f"{makefile_rel}: `{target}` does not depend on `check-image` — a stale image starts silently")
+    for name in ("cmd_dev_up", "cmd_agent", "cmd_shell"):
+        body = _python_function_body(launcher, name) or ""
+        if "check_image()" not in body:
+            failures.append(f"{launcher_rel}: `{name}` does not call check_image()")
+
+    inputs_match = re.search(r"^IMAGE_INPUTS \?= (.+)$", makefile, re.M)
+    inputs = inputs_match.group(1).split() if inputs_match else []
+    copied = re.findall(r"^COPY\s+(?:--\S+\s+)*(\S+)\s+\S+", dockerfile, re.M)
+    for source in ["Dockerfile", *copied]:
+        if source not in inputs:
+            failures.append(f"{makefile_rel}: IMAGE_INPUTS does not list `{source}` — an edit to it leaves the image looking current")
+    launcher_inputs = re.search(r"^IMAGE_INPUTS = \[(.*)\]$", launcher, re.M)
+    if not launcher_inputs or re.findall(r'"([^"]+)"', launcher_inputs.group(1)) != inputs:
+        failures.append(f"{launcher_rel}: IMAGE_INPUTS differs from the Makefile's — the two entry points disagree on what is current")
+
+    if os.name == "nt" or shutil.which("make") is None:
+        return failures
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "Makefile").write_text(makefile)
+        (work / "scripts" / "dev-up.py").write_text(launcher)
+        (work / "Dockerfile").write_text(dockerfile)
+        (work / "scripts" / "dev-sandbox-rc.sh").write_text("# rc\n")
+        (work / "docker-compose.yml").write_text("name: parity\n")
+        made = subprocess.run(["make", "-s", "image-inputs-hash"], cwd=work, capture_output=True, text=True, timeout=60)
+        py = subprocess.run([sys.executable, "scripts/dev-up.py", "image-inputs-hash"], cwd=work,
+                            capture_output=True, text=True, timeout=60)
+        expected = hashlib.sha256(dockerfile.encode() + b"# rc\n").hexdigest()[:16]
+        got = (made.stdout.strip(), py.stdout.strip())
+        if got != (expected, expected):
+            failures.append(
+                f"image-inputs hash: make printed {got[0]!r}, the launcher {got[1]!r}, expected "
+                f"{expected!r} — the entry points must agree, or each calls the other's image stale"
+            )
+    return failures
+
+
+def check_doctor_ships() -> list[str]:
+    """`doctor` must exist in both entry points and report logins without printing them.
+
+    A developer should see in one command whether Docker runs, the image is
+    current, the sandbox is up and each agent is signed in. The login check uses
+    each agent's own status command by exit code; the shipped status script must
+    never print a credential store (no `cat`, no `auth export`).
+    """
+    failures: list[str] = []
+    makefile = (ROOT / "templates/Makefile.template").read_text()
+    if not re.search(r"^doctor:.*## ", makefile, re.M):
+        failures.append("templates/Makefile.template: no documented `doctor` target")
+    elif "agents-status.sh" not in (makefile_recipe(makefile, "doctor") or ""):
+        failures.append("templates/Makefile.template: `doctor` does not check the agents' logins")
+    if '"doctor": cmd_doctor' not in (ROOT / "templates/scripts/dev-up.py.template").read_text():
+        failures.append("templates/scripts/dev-up.py.template: no `doctor` command")
+    status_rel = "templates/scripts/agents-status.sh.template"
+    status = ROOT / status_rel
+    if not status.exists():
+        return failures + [f"{status_rel}: missing"]
+    text = status.read_text()
+    for agent, probe in (("claude", "claude auth status >/dev/null"), ("codex", "codex login status >/dev/null")):
+        if probe not in text:
+            failures.append(f"{status_rel}: does not check the {agent} login with `{probe}` (exit code only)")
+    for leak in (re.compile(r"\bcat\b"), re.compile(r"auth export"), re.compile(r"auth list")):
+        if any(leak.search(line) for line in text.splitlines() if not line.lstrip().startswith("#")):
+            failures.append(f"{status_rel}: runs `{leak.pattern}` — the status script must never print a credential")
+    return failures
+
+
 def _python_function_body(source: str, name: str) -> str | None:
     """Return the indented body of a top-level `def name(...)` in *source*.
 
@@ -4889,6 +5067,9 @@ CHECKS = [
     ("agent logins persist in volumes", check_agent_logins_persist),
     ("every agent has a plain and an auto target", check_every_agent_has_a_plain_and_auto_target),
     ("Claude Code reads the shared rules", check_claude_code_reads_the_shared_rules),
+    ("agents upgrade in one command", check_agents_upgrade_in_one_command),
+    ("a stale dev image is refused", check_stale_dev_image_is_refused),
+    ("doctor reports every login without printing one", check_doctor_ships),
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
 

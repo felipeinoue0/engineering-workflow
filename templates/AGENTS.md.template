@@ -249,10 +249,21 @@ on which one.
   `make codex` passes `--sandbox danger-full-access` and the container is the
   boundary. `make codex-auto` also skips the approval prompts. Codex has no
   file deny list, so in that mode nothing stops it reading `.env`.
-- **Upgrading an agent**: the versions are pinned in the `Dockerfile`
-  (`OPENCODE_VERSION`, `CLAUDE_CODE_VERSION`, `CODEX_VERSION`). Bump the pin,
-  run `make dev-build`; `make agents-version` prints what the sandbox runs.
+- **Upgrading an agent is one command**: `make claude-upgrade` (or
+  `opencode-upgrade`, `codex-upgrade`, or `agents-upgrade` for all three) looks
+  up the vendor's latest release, rewrites the pin in the `Dockerfile`
+  (`CLAUDE_CODE_VERSION` and friends), rebuilds, and re-creates a running
+  sandbox. Logins are kept. `AGENT_VERSION=X.Y.Z` pins an exact version instead.
+  Commit the pin change, so the whole project moves together. `make
+  agents-version` shows what the sandbox runs next to the latest releases.
   Drop an agent the project does not use from `SANDBOX_AGENTS`.
+- **A stale image is refused, not run.** `dev-up` does not rebuild, so the image
+  carries a hash of the files it was built from (`IMAGE_INPUTS`: the Dockerfile
+  and every file it COPYs). After an edit, `dev-up` and the agent targets stop
+  and name `make dev-build`. Add a file to `IMAGE_INPUTS` (and to the launcher's
+  list) when you add a `COPY`.
+- **`make doctor`** checks Docker, the image, the GitHub token, the sandbox and
+  every agent's login in one go, and names the fix for anything that fails.
 
 Install the GitHub CLI on the host; the sandbox forwards its token.
 
