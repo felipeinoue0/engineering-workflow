@@ -14,7 +14,7 @@ COMPONENTS := <backend-directory> <frontend-directory>
 # itself recurses, and the recipe below refuses to do that.
 RELEASE_COMPONENT ?= <backend-directory>
 
-.PHONY: help check check-self check-local release release-guard clean setup check-port \
+.PHONY: help check check-self check-local release release-guard clean setup check-port wiki-push \
         dev-up dev-down dev-restart dev-shell dev-log dev-build reset \
         dev-agent dev-opencode dev-opencode-auto dev-claude dev-claude-auto dev-codex dev-codex-auto \
         opencode opencode-auto claude claude-auto codex codex-auto agents-version \
@@ -168,6 +168,39 @@ release-guard:
 # the minutes it was supposed to save.
 release: release-guard ## Build the distributable archives for every supported platform
 	$(MAKE) -C $(RELEASE_COMPONENT) release
+
+# --- Wiki ---------------------------------------------------------------------
+# docs/wiki/ is the source of the GitHub wiki: reviewed like code, published by
+# this target. It MIRRORS the folder — a page deleted here is deleted there,
+# and a page edited in the web UI is overwritten — so the wiki cannot drift from
+# the repository. docs/wiki/README.md documents the source and is not a page.
+#
+# GitHub creates `<repo>.wiki.git` only when the first page is saved in the web
+# UI, and there is no API for it; the target says so instead of failing on a
+# clone error. gh's credential helper is used when gh is installed, so no
+# password prompt appears.
+WIKI_REPO ?= $(shell git remote get-url origin 2>/dev/null | sed -e 's/\.git$$//').wiki.git
+
+wiki-push: ## Publish docs/wiki/*.md to the GitHub wiki (mirrors the folder)
+	@set -e; \
+	g() { if command -v gh >/dev/null 2>&1; then GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$$@"; else GIT_TERMINAL_PROMPT=0 git "$$@"; fi; }; \
+	ls docs/wiki/*.md >/dev/null 2>&1 || { echo "ERROR: no docs/wiki/*.md to publish." >&2; exit 1; }; \
+	if ! g ls-remote "$(WIKI_REPO)" >/dev/null 2>&1; then \
+	  echo "ERROR: the wiki repository $(WIKI_REPO) does not exist yet (or is not reachable)." >&2; \
+	  echo "       GitHub creates it when the first page is saved in the web UI. Once only:" >&2; \
+	  echo "       open the repository's Wiki tab, click 'Create the first page', save it," >&2; \
+	  echo "       then rerun 'make wiki-push'." >&2; \
+	  exit 1; \
+	fi; \
+	dir="$$(mktemp -d)"; trap 'rm -rf "$$dir"' EXIT; \
+	g clone --quiet "$(WIKI_REPO)" "$$dir/wiki"; \
+	find "$$dir/wiki" -maxdepth 1 -name '*.md' -exec rm -f {} +; \
+	for page in docs/wiki/*.md; do [ "$$(basename "$$page")" = README.md ] || cp "$$page" "$$dir/wiki/"; done; \
+	git -C "$$dir/wiki" add -A; \
+	if git -C "$$dir/wiki" diff --cached --quiet; then echo "[wiki] already up to date"; exit 0; fi; \
+	git -C "$$dir/wiki" commit --quiet -m "docs: sync wiki from docs/wiki"; \
+	g -C "$$dir/wiki" push --quiet origin HEAD; \
+	echo "[wiki] published to $(WIKI_REPO)"
 
 screenshots: ## Capture README screenshots into docs/screenshots/ (needs the app running + Playwright)
 	@command -v node >/dev/null 2>&1 || { echo "ERROR: node not found — the screenshot harness needs Node + Playwright (one-time: npx playwright install chromium --with-deps)" >&2; exit 1; }

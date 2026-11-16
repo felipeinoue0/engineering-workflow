@@ -164,7 +164,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.opencode/agents/tester.md.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.opencode/instructions/testing.md.template": ["<backend-test-command>", "<frontend-test-command>"],
     "templates/.opencode/instructions/workflow.md.template": ["<your-github-username>", "<issue-number>"],
-    "templates/.opencode/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
+    "templates/.agents/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
+    "templates/.claude/skills/github-workflow/SKILL.md.template": ["<your-github-username>", "<issue-number>", "<pr-number>"],
     "templates/.github/workflows/ci.node.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.go.yml.template": ["<component-directory>"],
     "templates/.github/workflows/ci.python.yml.template": ["<component-directory>"],
@@ -322,9 +323,9 @@ def discover_instruction_pairs() -> dict[str, str]:
         pairs[path.relative_to(ROOT).as_posix()] = (
             f"templates/.opencode/instructions/{path.stem}.md.template"
         )
-    for path in sorted(ROOT.glob(".opencode/skills/*/SKILL.md")):
+    for path in sorted(ROOT.glob(".agents/skills/*/SKILL.md")):
         name = path.parent.name
-        pairs[path.relative_to(ROOT).as_posix()] = f"templates/.opencode/skills/{name}/SKILL.md.template"
+        pairs[path.relative_to(ROOT).as_posix()] = f"templates/.agents/skills/{name}/SKILL.md.template"
     return pairs
 
 
@@ -1747,31 +1748,70 @@ def check_skills_ship_in_both_tiers() -> list[str]:
     """A skill in one tier must have its counterpart in the other.
 
     `AGENTS.md` names a `github-workflow` skill as available. The reference under
-    `.opencode/skills/` is this repo's working example; the `.template` is what a
+    `.agents/skills/` is this repo's working example; the `.template` is what a
     consumer copies. Either alone is a defect: reference-only means the skill is
     advertised but never shipped, template-only means a copyable file nothing
     here validates. The reverse direction is checked too, so a stray template
     cannot ship without a reference.
     """
     failures: list[str] = []
-    reference = {p.parent.name for p in ROOT.glob(".opencode/skills/*/SKILL.md")}
-    template = {p.parent.name for p in ROOT.glob("templates/.opencode/skills/*/SKILL.md.template")}
+    reference = {p.parent.name for p in ROOT.glob(".agents/skills/*/SKILL.md")}
+    template = {p.parent.name for p in ROOT.glob("templates/.agents/skills/*/SKILL.md.template")}
     if not reference and not template:
         return [
-            "no skills found under .opencode/skills/ or templates/.opencode/skills/ — "
+            "no skills found under .agents/skills/ or templates/.agents/skills/ — "
             "skill discovery is broken, so this check would pass on anything"
         ]
     for name in sorted(reference - template):
         failures.append(
-            f".opencode/skills/{name}/SKILL.md: no template at "
-            f"templates/.opencode/skills/{name}/SKILL.md.template — the skill is "
+            f".agents/skills/{name}/SKILL.md: no template at "
+            f"templates/.agents/skills/{name}/SKILL.md.template — the skill is "
             f"advertised but never shipped to a copied project"
         )
     for name in sorted(template - reference):
         failures.append(
-            f"templates/.opencode/skills/{name}/SKILL.md.template: no reference at "
-            f".opencode/skills/{name}/SKILL.md — a copyable skill nothing here validates"
+            f"templates/.agents/skills/{name}/SKILL.md.template: no reference at "
+            f".agents/skills/{name}/SKILL.md — a copyable skill nothing here validates"
         )
+    return failures
+
+
+def check_skills_reach_every_agent() -> list[str]:
+    """Every skill must sit where each agent looks for it, as identical copies.
+
+    The agents read skills from different folders: Codex from `.agents/skills/`,
+    Claude Code from `.claude/skills/`, and opencode from `.claude/skills/` as
+    well as its own. `.agents/skills/` is the canonical copy and
+    `.claude/skills/` a byte-identical mirror, in both tiers. A skill missing
+    from one folder is a skill one agent never loads; two copies that differ
+    give two agents different instructions under the same name. Copies, not
+    symlinks: a symlink is a plain text file on a Windows checkout.
+    """
+    failures: list[str] = []
+    for canonical, mirror in ((".agents/skills", ".claude/skills"),
+                              ("templates/.agents/skills", "templates/.claude/skills")):
+        source = {p.relative_to(ROOT / canonical).as_posix(): p
+                  for p in (ROOT / canonical).rglob("*") if p.is_file()}
+        copy = {p.relative_to(ROOT / mirror).as_posix(): p
+                for p in (ROOT / mirror).rglob("*") if p.is_file()}
+        if not source:
+            failures.append(f"{canonical}/: no skills — skill discovery is broken, so this check would pass on anything")
+            continue
+        for rel in sorted(source.keys() - copy.keys()):
+            failures.append(f"{mirror}/{rel}: missing — Claude Code and opencode never load the skill in {canonical}/{rel}")
+        for rel in sorted(copy.keys() - source.keys()):
+            failures.append(f"{mirror}/{rel}: no canonical copy at {canonical}/{rel} — Codex never loads it")
+        for rel in sorted(source.keys() & copy.keys()):
+            if source[rel].read_bytes() != copy[rel].read_bytes():
+                failures.append(
+                    f"{mirror}/{rel}: differs from {canonical}/{rel} — edit the canonical copy and "
+                    f"copy it over, or two agents follow different instructions under one name"
+                )
+        if (ROOT / canonical).is_symlink() or (ROOT / mirror).is_symlink():
+            failures.append(f"{mirror}: a symlink — it is a plain text file on a Windows checkout; ship a copy")
+    stale = sorted(p.as_posix() for p in ROOT.glob("**/.opencode/skills/*") if "node_modules" not in p.parts)
+    for path in stale:
+        failures.append(f"{path}: skills moved to .agents/skills (mirrored in .claude/skills) — a skill here is opencode-only")
     return failures
 
 
@@ -3597,6 +3637,80 @@ def check_setup_and_port_preflight_behave() -> list[str]:
     return failures
 
 
+def check_wiki_push_mirrors_the_source() -> list[str]:
+    """`make wiki-push` must publish docs/wiki as a mirror, and explain a missing wiki.
+
+    The wiki used to be synced by hand: clone, copy, commit, push. It drifted,
+    because a hand step is skipped. Both Makefiles publish it now, and the
+    behaviour is what matters, so it runs against local bare repositories:
+
+      - the pages arrive, `README.md` (which documents the source) does not;
+      - a page that exists only in the wiki is removed — the folder is the source;
+      - a second run with nothing new succeeds without an empty commit;
+      - a wiki that does not exist yet fails with the one fix GitHub allows
+        (save the first page in the web UI), not with a raw clone error.
+    """
+    if os.name == "nt" or shutil.which("make") is None or shutil.which("git") is None:
+        return []
+    failures: list[str] = []
+    for rel in ("Makefile", "templates/Makefile.template"):
+        makefile = ROOT / rel
+        if not re.search(r"^wiki-push:.*## ", makefile.read_text(), re.M):
+            failures.append(f"{rel}: no documented `wiki-push` target")
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            env = {
+                **os.environ, "HOME": str(work), "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "check", "GIT_AUTHOR_EMAIL": "check@example.invalid",
+                "GIT_COMMITTER_NAME": "check", "GIT_COMMITTER_EMAIL": "check@example.invalid",
+            }
+
+            def git(*args: str, cwd: Path = work) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+
+            wiki = work / "wiki.git"
+            git("init", "--quiet", "--bare", str(wiki))
+            seed = work / "seed"
+            git("clone", "--quiet", str(wiki), str(seed))
+            (seed / "Old.md").write_text("only in the wiki\n")
+            git("add", "-A", cwd=seed)
+            git("commit", "--quiet", "-m", "first page", cwd=seed)
+            git("push", "--quiet", "origin", "HEAD", cwd=seed)
+
+            project = work / "project"
+            (project / "docs" / "wiki").mkdir(parents=True)
+            (project / "Makefile").write_text(makefile.read_text())
+            for page in ("Home.md", "_Sidebar.md", "README.md"):
+                (project / "docs" / "wiki" / page).write_text(f"# {page}\n")
+
+            def push(repo: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(["make", "-s", "wiki-push", f"WIKI_REPO={repo}"], cwd=project,
+                                      env=env, capture_output=True, text=True, timeout=120)
+
+            first = push(wiki)
+            pages = set(git("--git-dir", str(wiki), "ls-tree", "--name-only", "HEAD").stdout.split())
+            if first.returncode != 0:
+                failures.append(f"{rel}: `wiki-push` failed against a bare repository: {first.stderr.strip()[:200]}")
+            elif pages != {"Home.md", "_Sidebar.md"}:
+                failures.append(
+                    f"{rel}: `wiki-push` left the wiki with {sorted(pages)} — expected the pages "
+                    f"(no README.md, no page that exists only in the wiki)"
+                )
+            else:
+                head = git("--git-dir", str(wiki), "rev-parse", "HEAD").stdout
+                again = push(wiki)
+                if again.returncode != 0 or git("--git-dir", str(wiki), "rev-parse", "HEAD").stdout != head:
+                    failures.append(f"{rel}: a second `wiki-push` with nothing new failed or made a commit")
+            missing = push(work / "no-such-wiki.git")
+            if missing.returncode == 0 or "first page" not in missing.stderr:
+                failures.append(
+                    f"{rel}: `wiki-push` to a wiki that does not exist did not fail with the "
+                    f"first-page instruction"
+                )
+    return failures
+
+
 def _python_function_body(source: str, name: str) -> str | None:
     """Return the indented body of a top-level `def name(...)` in *source*.
 
@@ -5145,6 +5259,8 @@ CHECKS = [
     ("release merges never delete or bypass the integration branch", check_release_merge_preserves_dev),
     ("CI verification claims document that skipped is not passed", check_ci_claims_document_skipped),
     ("every skill ships in both tiers", check_skills_ship_in_both_tiers),
+    ("skills reach every agent", check_skills_reach_every_agent),
+    ("wiki-push mirrors the source", check_wiki_push_mirrors_the_source),
     ("instruction pairs are derived and complete", check_instruction_pairs_are_complete),
     ("memory directory is gitignored in both tiers", check_memory_directory_is_gitignored),
     ("env files are gitignored in both tiers", check_env_files_are_gitignored),

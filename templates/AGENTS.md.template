@@ -241,7 +241,7 @@ on which one.
 
 - **Every agent follows the same instruction files**, whichever one you run:
   `.opencode/instructions/workflow.md`, `testing.md` and `memory.md`, and the
-  skills under `.opencode/skills/`. opencode loads them through
+  skills under `.agents/skills/` (mirrored in `.claude/skills/`). opencode loads them through
   `opencode.json`, Claude Code through the imports in `CLAUDE.md`; any other
   agent must read them at the start of a session. `.opencode/` is where they
   live, not a statement about which agent runs.
@@ -504,7 +504,7 @@ tool it cannot reach; keep the two in sync.
 ### Skills
 
 - Load relevant skills when working on specific domains (e.g., API design, Docker, GitHub workflow)
-- `github-workflow` ships in `.opencode/skills/github-workflow/SKILL.md` — the command cookbook for git, issues, and PRs. `workflow.md` remains the policy authority; the skill is the quick reference.
+- `github-workflow` ships in `.agents/skills/github-workflow/SKILL.md` (Codex) and, byte for byte, `.claude/skills/github-workflow/SKILL.md` (Claude Code and opencode) — edit the first, copy it to the second — the command cookbook for git, issues, and PRs. `workflow.md` remains the policy authority; the skill is the quick reference.
 
 ### Session Memory (4-tier)
 

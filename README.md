@@ -199,7 +199,7 @@ Makefile agree, and more. Every check is listed in [AGENTS.md](AGENTS.md).
 | `.opencode/.gitignore` | Keeps opencode-generated files (`node_modules`, `package*.json`) uncommitted |
 | `.opencode/agents/*.template` | Agent definitions (build, plan, reviewer; optional backend, frontend, visual, tester) |
 | `.opencode/instructions/*.template` | Workflow, testing, and memory conventions |
-| `.opencode/skills/*.template` | Skills (github-workflow command cookbook) |
+| `.agents/skills/*.template` | Skills (github-workflow command cookbook) — Codex reads `.agents/skills/`; ship the same files in `.claude/skills/` for Claude Code and opencode |
 | `.github/workflows/ci.yml.template` | Release-only CI (dev → main) |
 | `.github/workflows/ci.node.yml.template` | Node component CI (release-only) |
 | `.github/workflows/ci.go.yml.template` | Go component CI (release-only) |

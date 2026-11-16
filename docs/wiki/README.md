@@ -8,16 +8,18 @@ release it describes.
 ## Publishing
 
 The wiki is a second git repository. GitHub creates it the first time a page is
-made in the web UI; after that:
+saved in the web UI (once, by hand: Wiki tab → *Create the first page*). After
+that, publish with:
 
 ```bash
-git clone https://github.com/fiwon123/engineering-workflow.wiki.git
-cp docs/wiki/*.md engineering-workflow.wiki/
-cd engineering-workflow.wiki && git add -A && git commit -m "wiki: sync from docs/wiki" && git push
+make wiki-push
 ```
+
+It mirrors this folder into the wiki — every page here except this README —
+so a page deleted here disappears there, and an edit made in the web UI is
+overwritten. Change the pages here, through a pull request.
 
 The file names are the page names: `Home.md` is the landing page, `_Sidebar.md`
 is the navigation.
 
-> **Note:** Enabling/publishing the wiki is a manual GitHub setting; this repo's
-> CI cannot push to it. The sync above is a human step.
+> **Note:** CI does not publish the wiki; `make wiki-push` is run by a person.
