@@ -62,6 +62,9 @@ rule below is a defect that shipped at least once.
 - **A workflow edit is unverified until a run executes it.** A feature PR never
   parses a workflow that triggers only on release PRs or tags. Lint it
   (`actionlint`) and dispatch it (`workflow_dispatch`) before calling it done.
+  GitHub dispatches only a workflow that is already on the default branch, so
+  a *new* workflow cannot be dispatched before its first release: run its
+  steps locally, and say the first real run is the release PR.
 - **Say what you checked.** "The port answers" is not "the service can use this
   database"; "it builds" is not "it runs". State the exact command and what it
   showed, and name what you did not check.

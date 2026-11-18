@@ -183,6 +183,33 @@ def prepare_agent_mounts() -> None:
     gitconfig = home / ".gitconfig"
     if not gitconfig.exists():
         gitconfig.touch()
+    # `.env` is masked inside the sandbox (docker-compose.yml). The mount target
+    # is in the checkout, and Docker would create a missing one as root.
+    (REPO_ROOT / ".env").touch(exist_ok=True)
+
+
+SECRET_SKIP = {"node_modules", ".git"}
+
+
+def secret_files() -> list[str]:
+    """Secret-looking files the sandbox would expose — parity with `check-secrets`.
+
+    Only `./.env` is masked; any other `.env`, `.env.*` or `.envrc` in the
+    checkout would be readable by every agent inside. `*.env.example` holds
+    placeholders and is allowed.
+    """
+    found = []
+    for path in REPO_ROOT.rglob("*"):
+        rel = path.relative_to(REPO_ROOT)
+        if rel.parts and rel.parts[0] in SECRET_SKIP:
+            continue
+        name = path.name
+        if not (name == ".env" or name == ".envrc" or name.startswith(".env.")):
+            continue
+        if rel.as_posix() == ".env" or name.endswith(".env.example"):
+            continue
+        found.append(rel.as_posix())
+    return sorted(found)
 
 
 # ---------------------------------------------------------------------------
@@ -315,7 +342,10 @@ def run_compose(
 
 def _ps_field(files: list[str], service: str, field: str) -> str:
     result = run_compose(
-        files, ["ps", "--all", "--format", f"{{{{{field}}}}}", service], capture=True
+        # A Go template: `{{.State}}`. Without the dot Compose rejects it
+        # ("function "State" not defined"), every lookup reads as "not running",
+        # and each agent start waits the full timeout first.
+        files, ["ps", "--all", "--format", f"{{{{.{field}}}}}", service], capture=True
     )
     if result.returncode != 0:
         return ""
@@ -380,6 +410,14 @@ def preflight() -> None:
         raise SystemExit(1)
 
     require_docker()
+
+    exposed = secret_files()
+    if exposed:
+        error("these files can hold secrets and would be readable inside the sandbox:")
+        for name in exposed:
+            error(f"  {name}")
+        error("Only ./.env is hidden from the agents. Move the others out of the repository.")
+        raise SystemExit(1)
 
     if not check_gh_token():
         raise SystemExit(1)

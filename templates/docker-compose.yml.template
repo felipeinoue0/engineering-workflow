@@ -53,6 +53,13 @@ services:
       # The workspace bind mount is the only mount in this file: it exists on
       # every platform and needs no host setup.
       - .:/workspace:cached
+      # `.env` holds the project's keys. Inside the sandbox it is this empty
+      # file, read-only, so no agent can read or change them in any mode —
+      # the only guard that covers Codex, which has no file deny list. The
+      # entry points create `.env` first (an empty one when the project has
+      # none yet), and `check-secrets` refuses to start while any other secret
+      # file is in the checkout, since those cannot be masked by name.
+      - ./scripts/masked-env:/workspace/.env:ro
       # Optional: the language toolchain's caches. Uncomment the ones your
       # stack needs — they keep the dependency set and the build cache out of
       # the bind mount, so a rebuild does not re-download everything.

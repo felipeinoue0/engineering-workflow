@@ -19,7 +19,7 @@ RELEASE_COMPONENT ?= <backend-directory>
         dev-agent dev-opencode dev-opencode-auto dev-claude dev-claude-auto dev-codex dev-codex-auto \
         opencode opencode-auto claude claude-auto codex codex-auto agents-version \
         agents-upgrade opencode-upgrade claude-upgrade codex-upgrade doctor check-image image-inputs-hash \
-        preflight prepare-agent-mounts screenshots
+        preflight check-secrets prepare-agent-mounts screenshots
 
 # README/docs screenshot harness. Ships from day one (see scripts/screenshots.mjs);
 # it refuses to write a blank or error-state capture.
@@ -62,8 +62,10 @@ export HOST_UID HOST_GID HOST_HOME
 #   codex --dangerously-bypass-approvals-and-sandbox
 #                              no prompts at all — the flag Codex documents for an
 #                              externally sandboxed environment, which this is.
-#                              Codex has no file deny list: in this mode nothing
-#                              stops it reading `.env`. Use it where that is fine.
+#                              Codex has no file deny list, so the secrets are
+#                              kept out instead: `.env` is an empty read-only file
+#                              in the sandbox (docker-compose.yml) for every
+#                              agent, and check-secrets refuses any other one.
 #
 # Extra flags for one run: `make claude AGENT_ARGS="--model sonnet"`.
 OPENCODE_CMD      ?= opencode
@@ -219,8 +221,10 @@ ENV_EXAMPLE ?= .env.example
 setup: ## Create .env from .env.example (once; never overwrites)
 	@if [ ! -f "$(ENV_EXAMPLE)" ]; then \
 	  echo "[setup] no $(ENV_EXAMPLE) — this project needs no local configuration."; \
-	elif [ -f .env ]; then \
+	elif [ -s .env ]; then \
 	  echo "[setup] .env already exists — leaving it alone."; \
+	elif [ -e .env ] && ! rm -f .env; then \
+	  echo "ERROR: cannot replace the empty .env placeholder — remove it and rerun." >&2; exit 1; \
 	else \
 	  ( umask 077 && cp "$(ENV_EXAMPLE)" .env ) && chmod 600 .env \
 	    && echo "[setup] created .env from $(ENV_EXAMPLE) — replace its placeholder values."; \
@@ -234,7 +238,22 @@ clean: ## Remove build and cache artifacts
 # Refuses to start as root, and pre-creates the read-only mount sources the
 # agent overlay needs. Missing mount sources are fatal on Windows and create
 # root-owned directories on Linux, so they are created here rather than assumed.
-preflight: check-identity check-port prepare-agent-mounts
+preflight: check-identity check-secrets check-port prepare-agent-mounts
+
+# The sandbox masks `.env` (docker-compose.yml). Any other secret file in the
+# checkout — `.env.local`, `.envrc`, a nested `.env` — would be readable by every
+# agent inside it, Codex included, so the sandbox refuses to start until it is
+# moved out. `*.env.example` holds placeholders and is allowed.
+check-secrets:
+	@found="$$(find . \( -path ./node_modules -o -path ./.git \) -prune -o \
+	  \( -name '.env.*' -o -name '.envrc' -o -name '.env' \) -print 2>/dev/null \
+	  | grep -v -e '^\./\.env$$' -e '\.env\.example$$' || true)"; \
+	if [ -n "$$found" ]; then \
+	  echo "ERROR: these files can hold secrets and would be readable inside the sandbox:" >&2; \
+	  echo "$$found" | sed 's/^/         /' >&2; \
+	  echo "       Only ./.env is hidden from the agents. Move the others out of the repository." >&2; \
+	  exit 1; \
+	fi
 
 # The host port the sandbox publishes — the same default as docker-compose.yml,
 # overridable the same way (`HOST_PORT=8081 make dev-up`). Leave it empty when
@@ -258,6 +277,7 @@ check-identity:
 
 prepare-agent-mounts:
 	@mkdir -p "$(HOST_HOME)/.config/gh" && touch "$(HOST_HOME)/.gitconfig"
+	@[ -e .env ] || touch .env
 
 # Refuses a dev image that was built from different files than the ones on
 # disk (see IMAGE_INPUTS). A missing image is built — by `dev-build`, so it

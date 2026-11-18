@@ -26,6 +26,7 @@ import sys
 import os
 import glob
 import hashlib
+import importlib.util
 import tempfile
 from pathlib import Path
 
@@ -2802,9 +2803,10 @@ def check_mount_points_belong_to_the_runtime_user() -> list[str]:
             failures.append(f"{rel}: missing")
             continue
         for source, destination in _mount_entries(path.read_text()):
-            if destination == "/workspace":
-                # The repository itself: the host owns those files, and the
-                # image must not pretend otherwise.
+            if destination == "/workspace" or destination.startswith("/workspace/"):
+                # The repository itself, or a path inside it (the `.env` mask):
+                # the host owns those files, and the image must not pretend
+                # otherwise. The entry points create such targets on the host.
                 continue
             is_named_volume = "/" not in source and "$" not in source
             if not is_named_volume and destination.startswith(SYSTEM_MOUNT_PREFIXES):
@@ -3263,12 +3265,19 @@ def check_every_agent_has_a_plain_and_auto_target() -> list[str]:
         bindir.mkdir()
         record = work / "docker-argv.txt"
         fake_docker = bindir / "docker"
-        # The state query answers "running" (and the health query nothing), so
-        # the launcher goes straight to `exec`.
+        # Behaves like Compose: a `--format` field is a Go template, so `{{.State}}`
+        # answers "running" (and `{{.Health}}` nothing), and a field without the
+        # dot is rejected with Compose's own error. The fake used to answer the
+        # dotless `{{State}}` the launcher sent, so the check passed a launcher
+        # whose every state lookup failed against real Docker — `doctor` always
+        # said "not running" and every agent start waited the full 180 s (#155).
         fake_docker.write_text(
             "#!/bin/sh\n"
             f'printf "%s\\n" "$*" >> "{record}"\n'
-            'case "$*" in *"{{State}}"*) echo running ;; esac\n'
+            'case "$*" in\n'
+            '  *"{{"[A-Za-z]*) echo "template parsing error: function not defined" >&2; exit 1 ;;\n'
+            '  *"{{.State}}"*) echo running ;;\n'
+            "esac\n"
             "exit 0\n"
         )
         fake_docker.chmod(0o755)
@@ -3634,6 +3643,90 @@ def check_setup_and_port_preflight_behave() -> list[str]:
         header = next((l for l in makefile.splitlines() if l.startswith("preflight:")), "")
         if "check-port" not in header:
             failures.append("templates/Makefile.template: `preflight` does not run `check-port`")
+    return failures
+
+
+def check_sandbox_hides_the_secrets_file() -> list[str]:
+    """No agent in the sandbox can read `.env` — Codex included.
+
+    Codex has no file deny list, and deny lists only match path and command
+    strings anyway, so `make codex-auto` could read every key in `.env`. The
+    guard that holds for every agent in every mode is that the secret is not in
+    the container: an empty tracked file is mounted read-only over `.env`.
+
+    Driven for real where it is behaviour:
+      - `check-secrets` passes on `./.env` and `*.env.example`, and refuses each
+        file the mask cannot cover (`.env.local`, `.envrc`, a nested `.env`);
+      - the launcher's `secret_files()` agrees with it;
+      - `make setup` fills the empty placeholder the entry points create, and
+        still never overwrites a filled-in `.env`.
+    """
+    failures: list[str] = []
+    compose_rel = "templates/docker-compose.yml.template"
+    compose = (ROOT / compose_rel).read_text()
+    if not re.search(r"(?m)^\s*- \./scripts/masked-env:/workspace/\.env:ro\s*$", compose):
+        failures.append(f"{compose_rel}: `.env` is not masked (`- ./scripts/masked-env:/workspace/.env:ro`)")
+    mask = ROOT / "templates/scripts/masked-env"
+    if not mask.exists():
+        failures.append("templates/scripts/masked-env: missing — the mask has no source")
+    elif mask.stat().st_size:
+        failures.append("templates/scripts/masked-env: not empty — it is mounted over `.env` for every agent")
+
+    makefile = (ROOT / "templates/Makefile.template").read_text()
+    header = next((l for l in makefile.splitlines() if l.startswith("preflight:")), "")
+    if "check-secrets" not in header:
+        failures.append("templates/Makefile.template: `preflight` does not run `check-secrets`")
+    prepare = re.search(r"(?ms)^prepare-agent-mounts:\n(.*?)(?:\n\n|\Z)", makefile)
+    if not prepare or "[ -e .env ] || touch .env" not in prepare.group(1):
+        failures.append("templates/Makefile.template: `prepare-agent-mounts` does not create the `.env` mount target — Docker would create it on the host as root")
+
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    launcher = (ROOT / launcher_rel).read_text()
+    preflight = re.search(r"(?ms)^def preflight\(\).*?(?=^def )", launcher)
+    if not preflight or "secret_files()" not in preflight.group(0):
+        failures.append(f"{launcher_rel}: `preflight` does not refuse unmasked secret files")
+    if '(REPO_ROOT / ".env").touch(exist_ok=True)' not in launcher:
+        failures.append(f"{launcher_rel}: does not create the `.env` mount target")
+
+    if os.name == "nt" or shutil.which("make") is None:
+        return failures
+    allowed = (".env", ".env.example", "app/.env.example")
+    exposed = (".env.local", ".envrc", "app/.env")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "Makefile").write_text(makefile)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(launcher)
+        spec = importlib.util.spec_from_file_location("dev_up_check", work / "scripts" / "dev-up.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        def check_secrets() -> int:
+            return subprocess.run(["make", "-s", "check-secrets"], cwd=work, capture_output=True,
+                                  text=True, timeout=60).returncode
+
+        for name in allowed:
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_text("")
+        if check_secrets() != 0:
+            failures.append("templates/Makefile.template: `check-secrets` refuses `./.env` or a `.env.example`")
+        if module.secret_files():
+            failures.append(f"{launcher_rel}: `secret_files()` reports `./.env` or a `.env.example`")
+        for name in exposed:
+            path = work / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+            if check_secrets() == 0:
+                failures.append(f"templates/Makefile.template: `check-secrets` passed with `{name}` in the checkout — it would be readable in the sandbox")
+            if name not in module.secret_files():
+                failures.append(f"{launcher_rel}: `secret_files()` misses `{name}`")
+            path.unlink()
+
+        (work / ".env").write_text("")
+        (work / ".env.example").write_text("API_KEY=<placeholder>\n")
+        subprocess.run(["make", "-s", "setup"], cwd=work, capture_output=True, text=True, timeout=60)
+        if (work / ".env").read_text() != "API_KEY=<placeholder>\n":
+            failures.append("templates/Makefile.template: `make setup` leaves the empty `.env` placeholder unfilled")
     return failures
 
 
@@ -5288,6 +5381,7 @@ CHECKS = [
     ("doctor reports every login without printing one", check_doctor_ships),
     ("Go fragment has race and vuln gates", check_go_fragment_has_race_and_vuln),
     ("setup never overwrites and preflight refuses a taken port", check_setup_and_port_preflight_behave),
+    ("the sandbox hides the secrets file from every agent", check_sandbox_hides_the_secrets_file),
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
 

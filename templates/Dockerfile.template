@@ -73,6 +73,12 @@ RUN if [ -z "$TARGETARCH" ]; then \
 # the user with "I have no name!" and rc files never load. Create devuser if the
 # uid is free; if the uid is already claimed by another account, fail the build
 # readably instead of silently producing a broken shell.
+#
+# Some base images ship a user at uid 1000 — the most common host uid — so the
+# build fails for most developers: every `node:*` image has `node`, and recent
+# `ubuntu:*` images have `ubuntu`. Remove that account first, ahead of the
+# groupadd below:
+#   RUN userdel --remove node && (groupdel node 2>/dev/null || true)
 RUN if ! getent group ${HOST_GID} >/dev/null; then groupadd --gid ${HOST_GID} devuser; fi \
     && if ! getent passwd ${HOST_UID} >/dev/null; then \
          useradd --uid ${HOST_UID} --gid ${HOST_GID} --create-home --shell /usr/bin/zsh devuser; \

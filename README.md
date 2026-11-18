@@ -68,7 +68,7 @@ from then on:
 | ask before each action | `make opencode` | `make claude` | `make codex` |
 | upgrade to the latest release | `make opencode-upgrade` | `make claude-upgrade` | `make codex-upgrade` |
 | what "auto" does | `--auto`: approves what `opencode.json` does not deny | `--dangerously-skip-permissions`: no prompts | `--dangerously-bypass-approvals-and-sandbox`: no prompts |
-| `.env` protection in auto mode | yes (`opencode.json` deny rules) | yes (`.claude/settings.json` deny rules) | **none**: Codex has no file deny list |
+| `.env` protection in auto mode | yes: masked in the sandbox, plus `opencode.json` deny rules | yes: masked in the sandbox, plus `.claude/settings.json` deny rules | yes: masked in the sandbox (Codex has no file deny list, so this is its only guard) |
 
 Auto mode lets the agent run commands without asking. That is safe enough
 because it runs **inside the container**: it can change your project folder,
@@ -118,8 +118,10 @@ your terminal ── make <agent>-auto ─▶ docker compose ──▶ dev sandb
   with a hash of the `Dockerfile` and the files it copies. If you edit them,
   `dev-up` stops and tells you to rebuild, instead of quietly running the old one.
 - **The guards are layered.** The container is the outer boundary, which is why
-  auto mode can skip prompts. Inside it, opencode and Claude Code still deny
-  reading `.env` files through their own configs. CI runs on release PRs, a branch gate checks
+  auto mode can skip prompts. Inside it, `.env` is an empty read-only file for
+  every agent, and the sandbox refuses to start while another secret file is in
+  the checkout; opencode and Claude Code also deny reading `.env` files through
+  their own configs. CI runs on release PRs, a branch gate checks
   branch names, and `make check` fails loudly rather than reporting a run that
   did nothing.
 
