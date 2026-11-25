@@ -17,6 +17,7 @@ Inspect the repository and identify:
 - container dev-environment configuration (Dockerfile, docker-compose);
 - package.json and the package manager;
 - README and other documentation;
+- GitHub repository metadata — inspect the About description, homepage URL, and topics; identify missing, vague, or outdated values against `PROJECT_CONTEXT.md` and the actual project;
 - GitHub Actions workflows;
 - issue, pull request, and milestone templates;
 - scripts and Makefiles;
@@ -69,6 +70,24 @@ correct?" impossible to answer from the review.
 
 The one exception is a `go.mod`-or-equivalent manifest when a project's gate
 cannot run without it; add the manifest, not the feature.
+
+### Verify the GitHub About and topics
+
+During every setup, inspect repository metadata with
+`gh repo view --json description,homepageUrl,repositoryTopics`. Check filled
+values too: a generic description can be improved even when it is nonempty.
+Write a concise description of what the project does and who it serves, using
+verified project context. Add a small set of specific, lowercase GitHub topics
+for the product, stack, and use case; preserve existing relevant topics and
+remove obsolete ones only when the project evidence supports it. Set a homepage
+only when a working project URL is known; never invent a deployment URL.
+
+Use `gh repo edit` for the changes authorized by the setup request. Read the
+metadata back with `gh repo view` and record the verified description and topics
+in the setup result. If access is unavailable, report the metadata check as
+unverified and state which changes remain; local README edits alone do not
+complete this step. Keep the README About section and any in-app About view
+consistent with this description, including a link to the source repository.
 
 ### Write the README for the reader
 
@@ -380,6 +399,7 @@ Before finishing:
 - verify that no duplicate instructions were created;
 - verify that project-specific details did not leak into this workflow;
 - verify that the README remains simple;
+- read back the GitHub About description, homepage, and topics; verify that missing or outdated metadata was addressed, or explicitly report unavailable access;
 - verify that agent parallelism is conditional rather than mandatory;
 - verify that setup and CI instructions match the actual project;
 - verify that .gitignore changes are project-specific and do not hide important files;
@@ -395,6 +415,11 @@ Do not create a new global workflow prompt. Maintain and improve the existing ca
 
 CHANGELOG
 
+- 2026-11-25
+  Problem: Setup checked repository files but missed GitHub metadata, leaving projects with a vague About description and no discoverable topics.
+  Improvement: Inspect description, homepage, and topics during setup, improve them from verified context, preserve relevant topics, and read back the result. Keep the README and in-app About consistent and never invent a homepage URL.
+  Reusable reason: A configured codebase can still present an empty or misleading repository landing page; metadata needs an explicit inspection and verification step.
+  Requirement: mandatory during setup; changes depend on repository access.
 - 2026-11-18
   Problem: The library's own docs conceded that `make codex-auto` could read every key in `.env`: Codex has no file deny list, and the opencode/Claude deny lists only match path and command strings, so no rule could close it. Separately, `testing.md` told agents to dispatch a workflow before calling it done, which GitHub refuses (`HTTP 404 … not found on the default branch`) for a workflow that has not reached the default branch yet — every new CI file.
   Improvement: The sandbox keeps the secret out of the container: `docker-compose.yml.template` mounts an empty tracked `scripts/masked-env` read-only over `/workspace/.env`, for every agent in every mode. `check-secrets` (in `preflight`, and `secret_files()` in the launcher) refuses to start while another `.env*`/`.envrc` is in the checkout, since those cannot be masked by name. The entry points create the `.env` target so Docker never makes it on the host as root, and `make setup` fills that empty placeholder. A new validator check drives `check-secrets`, the launcher and `make setup` in a scratch directory; eight mutations each fail it. The dispatch rule now says what to do for a new workflow: run its steps locally and name the release PR as its first real run.
