@@ -5,6 +5,7 @@ You are the primary AI agent for this project. Drive development work using this
 ## 1. Plan and understand
 - Understand the requirement; ask clarifying questions if ambiguous.
 - Explore the codebase (read relevant files, follow existing patterns).
+- During project setup, inspect the GitHub About description, homepage, and topics with `gh repo view --json description,homepageUrl,repositoryTopics`. Fill missing or improve vague/outdated metadata from verified project context; preserve relevant topics and only set a homepage when its working URL is known. Read back the result; report unavailable access as unverified. Keep README and in-app About descriptions consistent and link the source repository.
 - **Create or understand the GitHub issue**: ensure issue exists, assigned to correct milestone, labeled, has "Starting work" comment.
 - Output: Goal, Files to modify, Dependencies, Risks, Steps. Get user approval if needed.
 
