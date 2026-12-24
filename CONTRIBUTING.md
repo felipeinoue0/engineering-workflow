@@ -5,7 +5,7 @@ help is improving templates, workflow docs, and the validator.
 
 ## Report an issue
 
-Open an [issue](https://github.com/fiwon123/engineering-workflow/issues/new) with:
+Open an [issue](https://github.com/felipeinoue0/engineering-workflow/issues/new) with:
 
 - **What you tried** — the command or step you followed
 - **What you expected, and what happened** — include logs or `make check` output

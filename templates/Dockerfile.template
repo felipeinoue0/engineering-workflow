@@ -245,7 +245,7 @@ WORKDIR /workspace
 # (IMAGE_INPUTS in the Makefile: this Dockerfile and every file it COPYs).
 # `dev-up` does not rebuild, so without this an edited Dockerfile — an agent
 # pin bump, a toolchain bump — keeps running the OLD image, and the failure
-# surfaces later as something else (eznit #322: `go.mod requires go >= X`
+# surfaces later as something else (a project built from this template: `go.mod requires go >= X`
 # inside the log stream). The entry points compare this label with the files
 # on disk and refuse a stale image by name. Declared last, so a new hash
 # re-runs only this metadata step, not the layers above.

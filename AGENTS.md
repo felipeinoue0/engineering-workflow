@@ -93,6 +93,7 @@ engineering-workflow/
 │   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc), dev-up.py + dev-up.ps1 (native Windows), PATH installers (add_to_path.sh, add_to_path.ps1), release-notes.sh, masked-env (the empty file the sandbox mounts over `.env`)
 │   ├── docs/wiki/            # wiki sources (Home, _Sidebar, Verifying-claims)
 │   ├── CONTRIBUTING.md.template
+│   ├── SECURITY.md.template  # private vulnerability reporting for the project
 │   ├── .gitignore.template
 │   ├── dependabot.yml.template
 │   ├── LICENSE.template      # proprietary (all rights reserved) — the project's own license
@@ -169,6 +170,7 @@ Runs `scripts/validate.py`, which asserts:
 | README template is reader-first with a valid TOC | `templates/README.md.template` carries the required sections in reader-first order (About and How to use before How to develop), a Table of contents whose links all resolve to headings, and the GitHub-repository-URL placeholder — the four finished projects drifted on exactly these (wrong section order, dead anchors, no repository link) |
 | documented archetypes match shipped files | The `archetypes (...)` list in `README.md` and `AGENTS.md`, and the archetype entries in `GENERIC_TEMPLATES`, name exactly the files under `templates/archetypes/` — the docs had drifted to three names, one of which never existed, while eight files shipped, and nothing compared the list to the directory |
 | shipped workflows trigger by class: CI on release PRs, release on tags only | `ci*.yml*` templates trigger on `pull_request:` targeting `main` plus `workflow_dispatch:`, and never on `push:` — a push trigger runs CI on every feature branch of every project that copies the template, contradicting the release-only model, and the run is real so nothing reads as broken. `release*.yml*` templates are the one exception: they trigger on `push:` scoped to `tags: ['v*']` and must never carry a `branches:` filter, because that is what publishes the binaries |
+| third-party actions are pinned to a commit SHA | Every `uses:` in `.github/workflows/` and the workflow templates that is not GitHub's own `actions/*` or a local `./` action names a 40-character commit SHA with a `# vX.Y.Z` comment — a tag is mutable, so whoever controls a third-party action can move it to new code that runs with the repository's token; pinning also fixed `astral-sh/setup-uv@v10`, a tag that never existed, which broke the Python CI of every project that copied it |
 | shipped workflows declare a permissions block | Every shipped workflow carries a top-level `permissions:` — without one it inherits the repository's default token, broader than any job here needs, and GitHub does not require the declaration so nothing fails when it is dropped |
 | workflow jobs declare a name | Every job in shipped workflows has an explicit `name:` — GitHub status checks match job names (not job ids), so a required check like `CI (Go)` blocks forever if the job is only named `go` |
 | CONTRIBUTING ships in both tiers | `CONTRIBUTING.md` and `templates/CONTRIBUTING.md.template` exist and the template README links to it — the "send code" and "help without writing code" rules are shipped to every project |
@@ -248,7 +250,7 @@ The AI agent runs at the workspace root, on the host (this repository has no san
 
 ## Key Conventions
 
-- **Assignee**: `fiwon123` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
+- **Assignee**: `felipeinoue0` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
 - **Two-tier branch model**: `main` (release only) ← `dev` (integration) ← feature branches
 - **Issue-first workflow**: No code without an issue — open/organize, create branch, build, test, PR
 - **Conventional commits**: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`

@@ -265,6 +265,7 @@ values, sections that do not apply are deleted, and nothing about this library
 | `PROJECT_CONTEXT.md.template` | Structured project context — identity, stack, architecture, design decisions, status, and backlog; fills AGENTS.md placeholders automatically |
 | `README.md.template` | Reader-first README: About and How to use first, developer detail last, always with a GitHub repository link |
 | `README.pt-BR.md.template` | The same README in Brazilian Portuguese, linked both ways from the top; update both in one pull request |
+| `SECURITY.md.template` | How to report a vulnerability privately (GitHub private reporting), and which versions get fixes |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |

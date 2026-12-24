@@ -147,6 +147,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<github-repo-url>", "<backend-directory>", "<frontend-directory>"],
     "templates/README.md.template": ["<project-name>", "<github-repo-url>", "<license>", "<license-name>"],
     "templates/README.pt-BR.md.template": ["<project-name>", "<github-repo-url>", "<license>", "<license-name>"],
+    "templates/SECURITY.md.template": ["<github-repo-url>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",
@@ -669,7 +670,7 @@ def check_instruction_templates_share_placeholders() -> list[str]:
     mention of a correctly-named one.
 
     Scoped to the instruction-file pair. `AGENTS.md` and its template
-    legitimately differ here -- one holds real values (`fiwon123`), the other
+    legitimately differ here -- one holds real values (`felipeinoue0`), the other
     holds placeholders (`<your-github-username>`) -- which is the same
     asymmetry that makes section-size parity inapplicable to that pair (#29).
     Requiring them to match would force a project placeholder into a reference
@@ -3057,7 +3058,7 @@ def check_sandbox_rc_title_needs_a_terminal() -> list[str]:
 
     That guard is one line in two shell dialects (zsh and bash each define
     `__sandbox_set_title`), nothing else would notice it going missing, and it
-    did go missing until `rat-puzzle-coop` #6 hit it.
+    did go missing until a project built from the library hit it.
     """
     rel = "templates/scripts/dev-sandbox-rc.sh.template"
     path = ROOT / rel
@@ -5654,6 +5655,42 @@ def check_readme_ships_in_both_languages() -> list[str]:
     return failures
 
 
+def check_third_party_actions_pinned_to_sha() -> list[str]:
+    """Every third-party action a workflow uses is pinned to a full commit SHA.
+
+    A tag is mutable: whoever controls a third-party action's repository can
+    move `@v2` to new code, and every workflow naming it runs that code with
+    the repository's token — the shape of real supply-chain attacks on GitHub
+    Actions. A 40-character SHA cannot move. GitHub's own `actions/*` and
+    local `./` actions are exempt. Pinning also fixed a real break: setup-uv
+    publishes no `v10` major tag, so `astral-sh/setup-uv@v10` failed to
+    resolve in every project that copied the Python CI template.
+    """
+    failures: list[str] = []
+    files = sorted(
+        list((ROOT / ".github/workflows").glob("*.yml"))
+        + list((ROOT / "templates/.github/workflows").glob("*.template"))
+    )
+    for path in files:
+        rel = path.relative_to(ROOT).as_posix()
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            match = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
+            if not match:
+                continue
+            ref = match.group(1)
+            if ref.startswith(("./", "actions/", "docker://")):
+                continue
+            _, _, version = ref.partition("@")
+            if not re.fullmatch(r"[0-9a-f]{40}", version):
+                failures.append(
+                    f"{rel}:{number}: `{ref}` is a third-party action on a mutable ref — "
+                    "pin it to a full commit SHA with the version in a comment"
+                )
+            elif "#" not in line:
+                failures.append(f"{rel}:{number}: `{ref}` has no `# vX.Y.Z` comment naming the pinned version")
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -5669,6 +5706,7 @@ CHECKS = [
     ("shipped CI installs from lockfiles", check_ci_template_uses_locked_installs),
     ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
     ("shipped workflows trigger by class: CI on release PRs, release on tags only", check_shipped_workflows_trigger_by_class),
+    ("third-party actions are pinned to a commit SHA", check_third_party_actions_pinned_to_sha),
     ("shipped workflows declare a permissions block", check_shipped_workflows_declare_permissions),
     ("workflow jobs declare a name", check_workflow_jobs_declare_a_name),
     ("CONTRIBUTING ships in both tiers", check_contributing_ships),

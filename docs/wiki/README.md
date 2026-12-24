@@ -1,7 +1,7 @@
 # Wiki source
 
 These pages are the source of the GitHub wiki
-(`https://github.com/fiwon123/engineering-workflow/wiki`). They live in the repository so a
+(`https://github.com/felipeinoue0/engineering-workflow/wiki`). They live in the repository so a
 change to them is reviewed like any other, and so the wiki cannot drift from the
 release it describes.
 
