@@ -47,7 +47,8 @@ engineering-workflow/
 ├── CLAUDE.md                 # Claude Code entry point — imports AGENTS.md and the instructions
 ├── .claude/settings.json     # Claude Code secret-file deny list (mirrors opencode.json)
 ├── WORKFLOW_PROMPT.md        # Core 6-phase methodology
-├── README.md                 # Usage documentation
+├── README.md                 # Usage documentation (global English)
+├── README.pt-BR.md           # The same, in Brazilian Portuguese
 ├── CONTRIBUTING.md           # Issue / PR / "help without writing code" rules
 ├── ROADMAP.md                # Milestone tracking
 ├── Makefile                  # `make check` / `dev` / `clean`
@@ -74,6 +75,7 @@ engineering-workflow/
 │   ├── opencode.json.template
 │   ├── CLAUDE.md.template + .claude/settings.json.template
 │   ├── Makefile.template
+│   ├── README.md.template + README.pt-BR.md.template  # reader-first README, global English + Brazilian Portuguese
 │   ├── WORKFLOW_PROMPT.dev.md.template   # development-mode workflow prompt (8 phases)
 │   ├── .opencode/
 │   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
@@ -193,6 +195,7 @@ Runs `scripts/validate.py`, which asserts:
 | README template documents per-platform commands | `templates/README.md.template` names WSL2, the `dev-up.py` launcher, the OS-independent `docker compose up` path, and the `git reset --hard` CRLF remedy, with a Troubleshooting TOC entry — without it a Windows or macOS reader follows the POSIX quick start, hits a `make` error, and has no documented alternative |
 | sandbox starts cleanly: Codex package, app with every start, Docker checked | `templates/Dockerfile.template` installs Codex from its npm package (a pinned, SHASUMS-checked Node.js when the base has no npm), `preflight` depends on `check-docker`, and `dev-agent`/`dev-shell` start a stopped sandbox through `ensure-up`, which touches the start marker before `up -d`; driven against a fake `docker`, `make check-docker` and the launcher refuse a stopped daemon or a missing Compose by name, and the launcher's `claude` on a stopped sandbox creates the marker — the bare Codex executable signs in and then cannot start its server, an agent started without the marker leaves the app port silent, and a closed Docker Desktop fails with a socket error that names neither (all three found in projects built from these templates) |
 | first run is one command, with the same names on every host | `templates/Makefile.template` has `start` (depending on `setup`, `preflight`, `check-image`, `ensure-up`; no log stream, no re-create), `stop`/`logs` aliases, and a `make help` that leads with a "Start here" block; the launcher offers every command that block names plus `setup` and `reset`; driven against a fake `docker`, the launcher's `setup` fills the empty `.env` mask target owner-only and never overwrites a filled one, and its `start` returns with the next commands and the app URL — a first run used to be three commands in the right order across two terminals, `dev-up` ended on a log stream that looked like a hang, and a README command missing from the launcher does not exist on native Windows |
+| README ships in global English and Brazilian Portuguese | `README.md`/`README.pt-BR.md` and `templates/README.md.template`/`templates/README.pt-BR.md.template` exist, each file's first visible line links the other language, every in-page `#anchor` resolves to a heading by GitHub's own slug rule (emoji dropped, its variation selector kept), and the library pair has the same number of `##` sections — projects built from the library added a translation on their own, and a translation that silently loses a section or a link misleads every reader who does not read English |
 | branch gate enforces the documented branch model | `templates/.github/workflows/branch-gate.yml.template` accepts every branch type `AGENTS.md` documents, requires the issue number in the branch name, and lets `dev` target `main` — the release pull request's head branch *is* `dev`, so a gate demanding a `release/` prefix blocks the library's own release flow, and a port of the reference project's `feature\|fix\|hotfix` regex rejects every `feat/` branch the library documents |
 | Apache license template is complete | `templates/LICENSE-APACHE.template` carries all nine sections, the `END OF TERMS AND CONDITIONS` marker, and the appendix with a filled copyright line — a copy truncated after section 9 still opens and reads complete, and what it drops is the appendix, which is where the attribution boilerplate lives |
 | license templates ship their attribution | `templates/NOTICE.template` ships beside `templates/LICENSE-APACHE.template` and names the Apache License, Version 2.0 — Apache-2.0 section 4 requires the attribution to travel with the distribution, and the NOTICE is the small file that ends up in the release archive while the long license text does not |

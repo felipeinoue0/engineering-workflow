@@ -146,6 +146,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     ],
     "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<github-repo-url>", "<backend-directory>", "<frontend-directory>"],
     "templates/README.md.template": ["<project-name>", "<github-repo-url>", "<license>", "<license-name>"],
+    "templates/README.pt-BR.md.template": ["<project-name>", "<github-repo-url>", "<license>", "<license-name>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",
@@ -5591,6 +5592,68 @@ def check_first_run_is_one_command() -> list[str]:
     return failures
 
 
+def _github_anchor(text: str) -> str:
+    """GitHub's heading anchor, exactly: lowercase, keep letters, marks,
+    numbers, `_`, spaces and hyphens, then each space becomes a hyphen. An
+    emoji is dropped but its variation selector (a mark) is kept, which is why
+    `## 🛠️ Every day` links as `#️-every-day`, and leading hyphens stay."""
+    import unicodedata
+
+    kept = "".join(
+        ch for ch in text.strip().lower()
+        if ch in " -_" or unicodedata.category(ch)[0] in "LMN"
+    )
+    return kept.replace(" ", "-")
+
+
+def check_readme_ships_in_both_languages() -> list[str]:
+    """README in global English and Brazilian Portuguese, for the library and the template.
+
+    Projects built from this library added a pt-BR README on their own; the
+    template now ships one. Each pair links both ways from the top, so a reader
+    who lands on either finds the other. The library's own pair keeps the same
+    sections, so a section added in one language cannot silently miss the
+    other, and every Table-of-contents link resolves to a heading — a dead
+    anchor in the translation is invisible to whoever only reads English.
+    """
+    failures: list[str] = []
+    pairs = (
+        ("README.md", "README.pt-BR.md", True),
+        ("templates/README.md.template", "templates/README.pt-BR.md.template", False),
+    )
+    for en_rel, pt_rel, same_sections in pairs:
+        texts: dict[str, str] = {}
+        for rel in (en_rel, pt_rel):
+            path = ROOT / rel
+            if not path.exists():
+                failures.append(f"{rel}: missing — the README must ship in global English and Brazilian Portuguese")
+            else:
+                texts[rel] = path.read_text()
+        if len(texts) != 2:
+            continue
+        # The switcher is the first visible line (after the template's strip-me comment).
+        for rel, other in ((en_rel, "README.pt-BR.md"), (pt_rel, "README.md")):
+            visible = re.sub(r"<!--.*?-->", "", texts[rel], flags=re.S).lstrip()
+            first = visible.splitlines()[0] if visible else ""
+            if f'href="{other}"' not in first:
+                failures.append(f"{rel}: the first line does not link {other} — the language switcher is missing")
+        for rel, text in texts.items():
+            body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+            body = re.sub(r"```.*?```", "", body, flags=re.S)
+            anchors = {_github_anchor(h) for h in re.findall(r"^#{2,4} (.+)$", body, re.M)}
+            for target in re.findall(r"\]\(#([^)]+)\)", body):
+                if target not in anchors:
+                    failures.append(f"{rel}: link #{target} matches no heading")
+        if same_sections:
+            counts = {rel: len(re.findall(r"^## ", re.sub(r"```.*?```", "", t, flags=re.S), re.M)) for rel, t in texts.items()}
+            if counts[en_rel] != counts[pt_rel]:
+                failures.append(
+                    f"{pt_rel}: {counts[pt_rel]} sections, {en_rel} has {counts[en_rel]} — "
+                    "the translation is missing or adding a section; update both in one pull request"
+                )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -5657,6 +5720,7 @@ CHECKS = [
     ("README template documents per-platform commands", check_readme_documents_platforms),
     ("sandbox starts cleanly: Codex package, app with every start, Docker checked", check_sandbox_starts_cleanly),
     ("first run is one command, with the same names on every host", check_first_run_is_one_command),
+    ("README ships in global English and Brazilian Portuguese", check_readme_ships_in_both_languages),
 
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),
