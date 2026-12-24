@@ -177,7 +177,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/workflows/release.go-gui.yml.template": ["<component-directory>", "<project-name>"],
     "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
     "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
-    "templates/scripts/dev-up.py.template": ["<start-marker>"],
+    "templates/scripts/dev-up.py.template": ["<start-marker>", "<host-port>"],
     "templates/scripts/dev-sandbox-rc.sh.template": ["<project-name>"],
     "templates/WORKFLOW_PROMPT.dev.md.template": ["<type>", "<issue-number>", "<slug>", "<description>", "<pr-number>"],
     "templates/.github/workflows/branch-gate.yml.template": ["<type>", "<issue-number>", "<slug>"],
@@ -5472,6 +5472,125 @@ def check_sandbox_starts_cleanly() -> list[str]:
     return failures
 
 
+def check_first_run_is_one_command() -> list[str]:
+    """A new developer starts with ONE command, on every host, with the same names.
+
+    `make start` (and the launcher's `start`) creates `.env` once, checks
+    Docker, builds a missing image, starts the sandbox in the background and
+    prints the next commands. Before it, a first run was three commands in the
+    right order across two terminals, and `dev-up` ended on a log stream that
+    looked like a hang. The launcher must offer every command the Makefile's
+    "Start here" block names, or the README's commands do not exist on native
+    Windows. The launcher's `setup` and `start` are driven for real against a
+    fake `docker`.
+    """
+    failures: list[str] = []
+    makefile_rel = "templates/Makefile.template"
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    makefile = (ROOT / makefile_rel).read_text()
+    lines = makefile.splitlines()
+
+    def header(target: str) -> str:
+        return next((line for line in lines if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), "")
+
+    def recipe(target: str) -> str:
+        start = next((i for i, line in enumerate(lines) if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), None)
+        if start is None:
+            return ""
+        body: list[str] = []
+        for line in lines[start + 1:]:
+            if line.startswith("\t"):
+                body.append(line)
+            elif line.strip() and not line.startswith("#"):
+                break
+        return "\n".join(body)
+
+    start_head = header("start")
+    if not start_head:
+        failures.append(f"{makefile_rel}: no `start` target — a first run is several commands in the right order")
+    else:
+        prereqs = start_head.split("##")[0].split(":", 1)[-1].split()
+        for need in ("setup", "preflight", "check-image", "ensure-up"):
+            if need not in prereqs:
+                failures.append(f"{makefile_rel}: `start` does not depend on `{need}`")
+        if "##" not in start_head:
+            failures.append(f"{makefile_rel}: `start` has no `##` help text, so `make help` hides it")
+        if "logs -f" in recipe("start") or "--force-recreate" in recipe("start"):
+            failures.append(f"{makefile_rel}: `start` streams logs or re-creates the sandbox — it must return, and leave a running agent alone")
+    for alias, target in (("stop", "dev-down"), ("logs", "dev-log")):
+        if target not in header(alias).split("##")[0].split(":", 1)[-1].split():
+            failures.append(f"{makefile_rel}: `{alias}` is not an alias of `{target}`")
+    help_block = recipe("help")
+    advertised = sorted(set(re.findall(r'"make ([a-z][a-z-]*)"', help_block)))
+    if "start" not in advertised:
+        failures.append(f"{makefile_rel}: `make help` does not lead with `make start`")
+
+    launcher = (ROOT / launcher_rel).read_text()
+    table = re.search(r"^COMMANDS = \{(.*?)^\}", launcher, re.M | re.S)
+    names = set(re.findall(r'"([a-z-]+)":', table.group(1))) if table else set()
+    agent_names = {f"{a}{suffix}" for a in AGENT_NAMES for suffix in ("", "-auto", "-upgrade")} | {"agents-upgrade"}
+    for command in advertised + ["setup", "reset"]:
+        if command not in names and command not in agent_names:
+            failures.append(f"{launcher_rel}: no `{command}` command, though the Makefile offers `make {command}` — native Windows cannot run it")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(
+            launcher.replace("<start-marker>", ".dev/start").replace("<host-port>", "8080")
+        )
+        bindir = work / "bin"
+        bindir.mkdir()
+        record = work / "docker-argv.txt"
+        (bindir / "docker").write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{record}"\n'
+            'case "$*" in\n'
+            '  *"{{"[A-Za-z]*) echo "template parsing error" >&2; exit 1 ;;\n'
+            '  *"{{.State}}"*) echo running ;;\n'
+            "esac\nexit 0\n"
+        )
+        (bindir / "docker").chmod(0o755)
+        (work / ".env.example").write_text("API_KEY=<placeholder>\n")
+
+        def run(command: str) -> subprocess.CompletedProcess[str]:
+            try:
+                return subprocess.run(
+                    [sys.executable, "scripts/dev-up.py", command], cwd=work,
+                    env={"PATH": f"{bindir}{os.pathsep}{os.path.dirname(sys.executable)}", "HOME": str(work)},
+                    capture_output=True, text=True, timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                return subprocess.CompletedProcess([command], 124, "", "timed out")
+
+        env_file = work / ".env"
+        env_file.write_text("")  # the empty mask target the entry points create
+        first = run("setup")
+        if first.returncode != 0 or env_file.read_text() != "API_KEY=<placeholder>\n":
+            failures.append(f"{launcher_rel}: `setup` did not fill the empty .env from .env.example: {first.stderr.strip()[:120]}")
+        elif os.name != "nt" and env_file.stat().st_mode & 0o077:
+            failures.append(f"{launcher_rel}: `setup` created .env readable by others — it holds secrets (want 600)")
+        env_file.write_text("API_KEY=real-value\n")
+        run("setup")
+        if env_file.read_text() != "API_KEY=real-value\n":
+            failures.append(f"{launcher_rel}: a second `setup` overwrote a filled-in .env")
+
+        if record.exists():
+            record.unlink()
+        started = run("start")
+        calls = record.read_text().splitlines() if record.exists() else []
+        if started.returncode != 0:
+            failures.append(f"{launcher_rel}: `start` failed against a running fake sandbox: {started.stderr.strip()[:160]}")
+        else:
+            if "claude-auto" not in started.stdout or "http://localhost:8080" not in started.stdout:
+                failures.append(f"{launcher_rel}: `start` does not print the next commands and the app URL")
+            if any("logs" in line and "-f" in line.split() for line in calls):
+                failures.append(f"{launcher_rel}: `start` streams logs — it must return")
+            if any("--force-recreate" in line for line in calls):
+                failures.append(f"{launcher_rel}: `start` re-created a running sandbox — an agent working in it would be killed")
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -5537,6 +5656,7 @@ CHECKS = [
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
     ("sandbox starts cleanly: Codex package, app with every start, Docker checked", check_sandbox_starts_cleanly),
+    ("first run is one command, with the same names on every host", check_first_run_is_one_command),
 
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),

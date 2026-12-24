@@ -19,7 +19,8 @@ RELEASE_COMPONENT ?= <backend-directory>
         dev-agent dev-opencode dev-opencode-auto dev-claude dev-claude-auto dev-codex dev-codex-auto \
         opencode opencode-auto claude claude-auto codex codex-auto agents-version \
         agents-upgrade opencode-upgrade claude-upgrade codex-upgrade doctor check-image image-inputs-hash \
-        preflight check-secrets prepare-agent-mounts screenshots check-docker ensure-up dev-agent-guard
+        preflight check-secrets prepare-agent-mounts screenshots check-docker ensure-up dev-agent-guard \
+        start stop logs
 
 # README/docs screenshot harness. Ships from day one (see scripts/screenshots.mjs);
 # it refuses to write a blank or error-state capture.
@@ -106,9 +107,18 @@ DEV_IMAGE ?= $(shell sed -n 's/^name:[[:space:]]*//p' docker-compose.yml | head 
 # (`-include .env .env.local` is the usual way to load local config) would
 # print "Makefile" in place of every target name.
 help:
+	@printf '\n  \033[1mStart here\033[0m\n'
+	@printf '  \033[36m%-30s\033[0m %s\n' "make start" "first run or everyday start (sandbox in the background)" \
+	  "make claude-auto" "work with Claude Code (also: opencode-auto, codex-auto)" \
+	  "make shell" "a shell inside the sandbox, to code or run commands by hand" \
+	  "make logs" "follow the app's logs" \
+	  "make stop" "stop the sandbox (logins and data are kept)" \
+	  "make doctor" "check Docker, the image, the token and every login" \
+	  "make agents-upgrade" "move every agent to its latest release"
+	@printf '\n  \033[1mAll commands\033[0m\n'
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
 	@printf '\n  \033[36m%-30s\033[0m %s\n' "docker compose up" "run the project with no host prerequisites (any OS)"
-	@printf '  \033[36m%-30s\033[0m %s\n' "scripts/dev-up.py" "native Windows: python scripts/dev-up.py dev-up"
+	@printf '  \033[36m%-30s\033[0m %s\n' "scripts/dev-up.py" "native Windows: python scripts/dev-up.py start (same command names)"
 	@printf '\n  %s\n' "dev-up does not rebuild: run make dev-build after a Dockerfile or"
 	@printf '  %s\n' "entrypoint change. dev-restart is dev-down followed by dev-up."
 	@printf '\n  %s\n' "Agents: make opencode | claude | codex, each with an -auto variant."
@@ -414,6 +424,25 @@ dev-up: preflight check-image ## Start the dev sandbox (does not rebuild; see de
 	  token="$$(scripts/resolve-gh-token.sh 2>/dev/null)"; \
 	  GH_TOKEN="$$token" GITHUB_TOKEN="$$token" $(COMPOSE_UP) up -d --force-recreate dev
 	@$(COMPOSE_UP) logs -f dev
+
+# The one command a new developer needs, and the everyday start. It does what
+# the first run needs and nothing it does not: Docker checked, `.env` created
+# once (never overwritten), the image built only if it does not exist, the
+# sandbox started IN THE BACKGROUND (no log stream to mistake for a hang), and
+# the next commands printed. A sandbox that is already running is left alone,
+# so an agent working in it keeps its session. `dev-up` stays for whoever
+# wants the log stream in the foreground.
+start: setup preflight check-image ensure-up ## First run or everyday start: config, image, sandbox in the background
+	@printf '\n  \033[32mThe dev sandbox is running.\033[0m\n\n'
+	@if [ -n "$(HOST_PORT)" ]; then printf '  %-28s %s\n' "App" "http://localhost:$(HOST_PORT)"; fi
+	@printf '  %-28s %s\n' "Work with an AI agent" "make claude-auto | make opencode-auto | make codex-auto"
+	@printf '  %-28s %s\n' "Code by hand (shell inside)" "make shell"
+	@printf '  %-28s %s\n' "Watch the logs" "make logs"
+	@printf '  %-28s %s\n' "Something wrong?" "make doctor"
+	@printf '  %-28s %s\n\n' "Stop" "make stop"
+
+stop: dev-down ## Stop the dev sandbox (keeps logins and data)
+logs: dev-log ## Follow the dev sandbox logs (Ctrl-C stops following, not the sandbox)
 
 dev-down: ## Stop the dev sandbox (keeps volumes)
 	@rm -f $(DEV_START_MARKER)

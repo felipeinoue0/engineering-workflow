@@ -70,6 +70,10 @@ DEV_SERVICE = "dev"
 # per-checkout state, so give it a path under `.dev/` (already gitignored) and
 # use the SAME name in the entrypoint template and the Makefile.
 START_MARKER = REPO_ROOT / "<start-marker>"
+# The host port the app is published on - the same default as docker-compose.yml
+# and the Makefile, overridable with HOST_PORT. Printed by `start`; leave it
+# empty ("") for a project with no app port.
+DEFAULT_HOST_PORT = "<host-port>"
 
 # The services an `up` starts. The sandbox alone is the default, so a project
 # with one service copies this file unchanged. A project whose compose file
@@ -559,6 +563,71 @@ def cmd_dev_build() -> int:
     ).returncode
 
 
+ENV_EXAMPLE = REPO_ROOT / ".env.example"
+
+
+def cmd_setup() -> int:
+    """Create .env from .env.example once - mirrors `make setup`, never overwrites.
+
+    An EMPTY .env is the placeholder the entry points create for the sandbox's
+    mask, so it is replaced; a .env with content is the developer's and is
+    left alone.
+    """
+    env_file = REPO_ROOT / ".env"
+    if not ENV_EXAMPLE.is_file():
+        log("no .env.example - this project needs no local configuration.")
+        return 0
+    if env_file.is_file() and env_file.stat().st_size > 0:
+        log(".env already exists - leaving it alone.")
+        return 0
+    env_file.unlink(missing_ok=True)
+    # Owner-only from the first byte: the file is created with 0600, then filled.
+    fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
+        out.write(ENV_EXAMPLE.read_text(encoding="utf-8"))
+    log("created .env from .env.example - replace its placeholder values.")
+    return 0
+
+
+def cmd_start() -> int:
+    """First run or everyday start: config, image, sandbox in the background.
+
+    Mirrors `make start`. A running sandbox is left alone, so an agent working
+    in it keeps its session; nothing streams logs, so nothing looks hung.
+    """
+    status = cmd_setup()
+    if status != 0:
+        return status
+    preflight()
+    check_image()
+    ensure_sandbox_running()
+    launcher = "python scripts/dev-up.py"
+    print()
+    print("  The dev sandbox is running.")
+    print()
+    port = os.environ.get("HOST_PORT", DEFAULT_HOST_PORT)
+    rows = [("App", f"http://localhost:{port}")] if port else []
+    rows += [
+        ("Work with an AI agent", f"{launcher} claude-auto  (or opencode-auto, codex-auto)"),
+        ("Code by hand (shell inside)", f"{launcher} shell"),
+        ("Watch the logs", f"{launcher} logs"),
+        ("Something wrong?", f"{launcher} doctor"),
+        ("Stop", f"{launcher} stop"),
+    ]
+    for label, value in rows:
+        print(f"  {label:<28} {value}")
+    print()
+    return 0
+
+
+def cmd_reset() -> int:
+    """Stop everything and wipe the volumes - agent logins and local data included."""
+    require_docker()
+    warn("this removes the local data volumes (agent logins included) as well as the build caches.")
+    START_MARKER.unlink(missing_ok=True)
+    return run_compose(AGENT_COMPOSE, ["down", "--volumes"]).returncode
+
+
 def cmd_dev_log() -> int:
     require_docker()
     return run_compose(BASE_COMPOSE, ["logs", "-f", DEV_SERVICE]).returncode
@@ -701,7 +770,19 @@ Cross-platform dev sandbox launcher (#91).
 Usage:
   python scripts/dev-up.py <command> [options]
 
-Commands:
+Start here:
+  start                  First run or everyday start: creates .env once, builds
+                         the image if missing, starts the sandbox in the
+                         background, and prints what to run next
+  claude-auto            Work with Claude Code (also opencode-auto, codex-auto)
+  shell                  A shell inside the sandbox, to code by hand
+  logs                   Follow the app's logs (Ctrl-C stops following only)
+  stop                   Stop the sandbox (logins and data are kept)
+  doctor                 Check Docker, the image, the token, and every login
+
+All commands:
+  setup                  Create .env from .env.example (once; never overwrites)
+  reset                  Stop and wipe the volumes - INCLUDING agent logins
   dev-up                 Start the sandbox (does not rebuild; see dev-build)
   dev-down               Stop the sandbox (volumes kept)
   dev-restart            dev-down followed by dev-up (does not rebuild)
@@ -738,6 +819,11 @@ asks for its login on first run and keeps it in a named volume; only
 """
 
 COMMANDS = {
+    "setup": cmd_setup,
+    "start": cmd_start,
+    "stop": cmd_dev_down,
+    "logs": cmd_dev_log,
+    "reset": cmd_reset,
     "dev-up": cmd_dev_up,
     "dev-down": cmd_dev_down,
     "dev-restart": cmd_dev_restart,
