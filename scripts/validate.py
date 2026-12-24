@@ -5460,7 +5460,9 @@ def check_sandbox_starts_cleanly() -> list[str]:
             "#!/bin/sh\n" + log_line
             + 'case "$*" in\n'
             + '  *"{{"[A-Za-z]*) echo "template parsing error" >&2; exit 1 ;;\n'
-            + f'  *"{{{{.State}}}}"*) if grep -q " up " "{record}"; then echo running; else echo exited; fi ;;\n'
+            # Shell builtins only: the launcher runs with PATH = this folder
+            # + Python's, and on a CI runner Python's folder has no `grep`.
+            + f'  *"{{{{.State}}}}"*) state=exited; while read -r line; do case "$line" in *" up "*) state=running ;; esac; done < "{record}"; echo "$state" ;;\n'
             + "esac\nexit 0\n"
         )
         started = drive(stopped, "claude")
