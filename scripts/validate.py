@@ -5320,6 +5320,158 @@ def check_contributing_ships() -> list[str]:
             failures.append(f"{rel}: should link to CONTRIBUTING")
     return failures
 
+def check_sandbox_starts_cleanly() -> list[str]:
+    """Three bugs every project built from the sandbox hit, held shut.
+
+    - Codex from its npm package. The release tarball's single executable signs
+      in, but `make codex-auto` then exits: the background server needs the
+      rest of the package (`codex-code-mode-host`, the bundled `rg`, the package
+      root the npm launcher passes in).
+    - A stopped sandbox started for an agent or a shell gets the start marker,
+      or the entrypoint only sleeps and the app port never answers.
+    - Docker missing or not running stops the start with a message that names
+      Docker, before a compose call fails with a socket error that does not.
+
+    The launcher and `make check-docker` are driven against a fake `docker`;
+    the Dockerfile and the Makefile's start paths are read.
+    """
+    failures: list[str] = []
+    dockerfile_rel = "templates/Dockerfile.template"
+    makefile_rel = "templates/Makefile.template"
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    for rel in (dockerfile_rel, makefile_rel, launcher_rel):
+        if not (ROOT / rel).exists():
+            failures.append(f"{rel}: missing")
+    if failures:
+        return failures
+
+    dockerfile = (ROOT / dockerfile_rel).read_text()
+    if 'npm install --global --include=optional "@openai/codex@${CODEX_VERSION}"' not in dockerfile:
+        failures.append(
+            f"{dockerfile_rel}: Codex is not installed from its npm package "
+            "(`npm install --global --include=optional \"@openai/codex@${CODEX_VERSION}\"`) — "
+            "the bare executable signs in and then cannot start its background server"
+        )
+    if re.search(r"codex-\$\{CODEX_ARCH\}-unknown-linux-musl", dockerfile):
+        failures.append(f"{dockerfile_rel}: still downloads the bare Codex release executable")
+    if not re.search(r"^ARG NODE_VERSION=\d+\.\d+\.\d+$", dockerfile, re.M):
+        failures.append(f"{dockerfile_rel}: no pinned `ARG NODE_VERSION=X.Y.Z` for images without npm")
+    if "SHASUMS256.txt" not in dockerfile or "sha256sum -c" not in dockerfile:
+        failures.append(f"{dockerfile_rel}: the Node.js download is not checked against SHASUMS256.txt")
+
+    lines = (ROOT / makefile_rel).read_text().splitlines()
+
+    def header(target: str) -> str | None:
+        return next((line for line in lines if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), None)
+
+    def recipe(target: str) -> str:
+        start = next((i for i, line in enumerate(lines) if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), None)
+        if start is None:
+            return ""
+        body: list[str] = []
+        for line in lines[start + 1:]:
+            if line.startswith("\t"):
+                body.append(line)
+            elif line.strip() and not line.startswith("#"):
+                break
+        return "\n".join(body)
+
+    preflight = header("preflight") or ""
+    if "check-docker" not in preflight.split(":", 1)[-1].split():
+        failures.append(f"{makefile_rel}: `preflight` does not depend on `check-docker`")
+    ensure = recipe("ensure-up")
+    if not ensure:
+        failures.append(f"{makefile_rel}: no `ensure-up` target — agents and the shell cannot start the app")
+    else:
+        touch_at = ensure.find('touch "$$marker"')
+        up_at = ensure.find("up -d")
+        if touch_at < 0 or up_at < 0 or touch_at > up_at:
+            failures.append(f"{makefile_rel}: `ensure-up` does not touch the start marker before `up -d`")
+        if "--force-recreate" in ensure:
+            failures.append(f"{makefile_rel}: `ensure-up` re-creates the sandbox — a running agent would be killed")
+    for target in ("dev-agent", "dev-shell"):
+        head = header(target) or ""
+        if "ensure-up" not in head.split(":", 1)[-1].split():
+            failures.append(f"{makefile_rel}: `{target}` does not depend on `ensure-up`, so it starts the sandbox without the app")
+    if "|| $(COMPOSE_UP) run" in recipe("dev-shell"):
+        failures.append(f"{makefile_rel}: `dev-shell` falls back to `run`, starting a second container when the shell exits non-zero")
+
+    if os.name != "nt" and shutil.which("make") and shutil.which("sh"):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "Makefile").write_text("\n".join(lines) + "\n")
+            bindir = work / "bin"
+            bindir.mkdir()
+            for name, script, want in (
+                ("no daemon", '#!/bin/sh\ncase "$1" in info) exit 1 ;; esac\nexit 0\n', "not running"),
+                ("no compose", '#!/bin/sh\ncase "$1" in compose) exit 1 ;; esac\nexit 0\n', "Compose"),
+            ):
+                (bindir / "docker").write_text(script)
+                (bindir / "docker").chmod(0o755)
+                proc = subprocess.run(
+                    ["make", "-s", "check-docker"], cwd=work, capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"},
+                )
+                if proc.returncode == 0 or want not in proc.stderr:
+                    failures.append(
+                        f"{makefile_rel}: `make check-docker` with {name} exited {proc.returncode} "
+                        f"without saying {want!r}: {proc.stderr.strip()[:120]}"
+                    )
+
+    launcher = (ROOT / launcher_rel).read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(launcher.replace("<start-marker>", ".dev/start"))
+        bindir = work / "bin"
+        bindir.mkdir()
+        record = work / "docker-argv.txt"
+        fake = bindir / "docker"
+
+        def drive(script: str, command: str) -> subprocess.CompletedProcess[str]:
+            fake.write_text(script)
+            fake.chmod(0o755)
+            if record.exists():
+                record.unlink()
+            try:
+                return subprocess.run(
+                    [sys.executable, "scripts/dev-up.py", command], cwd=work,
+                    env={"PATH": f"{bindir}{os.pathsep}{os.path.dirname(sys.executable)}", "HOME": str(work)},
+                    capture_output=True, text=True, timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                # A launcher that ignores the stopped daemon waits for a
+                # sandbox that never comes up; that wait is the failure.
+                return subprocess.CompletedProcess([command], 124, "", "timed out waiting for the sandbox")
+
+        log_line = f'printf "%s\\n" "$*" >> "{record}"\n'
+        # The daemon is down: the launcher must stop before any compose call.
+        down = drive("#!/bin/sh\n" + log_line + 'case "$1" in info) exit 1 ;; esac\nexit 0\n', "claude")
+        calls = record.read_text().splitlines() if record.exists() else []
+        if down.returncode == 0 or "not running" not in down.stderr:
+            failures.append(f"{launcher_rel}: with Docker not running, `claude` did not stop with a message saying so")
+        if any(line.startswith("compose") and " up " in f" {line} " for line in calls):
+            failures.append(f"{launcher_rel}: with Docker not running, the launcher still called `compose up`")
+
+        # A stopped sandbox: `exited` until an `up` is recorded, then `running`.
+        stopped = (
+            "#!/bin/sh\n" + log_line
+            + 'case "$*" in\n'
+            + '  *"{{"[A-Za-z]*) echo "template parsing error" >&2; exit 1 ;;\n'
+            + f'  *"{{{{.State}}}}"*) if grep -q " up " "{record}"; then echo running; else echo exited; fi ;;\n'
+            + "esac\nexit 0\n"
+        )
+        started = drive(stopped, "claude")
+        if started.returncode != 0:
+            failures.append(f"{launcher_rel}: `claude` on a stopped sandbox failed: {started.stderr.strip()[:160]}")
+        elif not (work / ".dev" / "start").exists():
+            failures.append(
+                f"{launcher_rel}: `claude` started a stopped sandbox without the start marker — "
+                "the entrypoint sleeps and the app never starts"
+            )
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -5384,6 +5536,7 @@ CHECKS = [
     ("the sandbox hides the secrets file from every agent", check_sandbox_hides_the_secrets_file),
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
+    ("sandbox starts cleanly: Codex package, app with every start, Docker checked", check_sandbox_starts_cleanly),
 
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),

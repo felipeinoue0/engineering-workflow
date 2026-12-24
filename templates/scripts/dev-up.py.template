@@ -310,11 +310,37 @@ def docker_compose_argv(files: list[str], args: list[str]) -> list[str]:
     return ["docker", "compose", *files, *args]
 
 
+_DOCKER_CHECKED = False
+
+
 def require_docker() -> None:
+    """Docker installed, Compose v2 present, and the daemon reachable - once per run.
+
+    Mirrors the Makefile's `check-docker`. With Docker Desktop closed the first
+    compose call fails with a socket error that names neither Docker nor the
+    fix, so each of the three questions gets its own message.
+    """
+    global _DOCKER_CHECKED
+    if _DOCKER_CHECKED:
+        return
     if not shutil.which("docker"):
-        error("docker was not found on PATH.")
-        error("  Install Docker Desktop (Windows/macOS) or Docker Engine (Linux), then retry.")
+        error("Docker is not installed (no 'docker' command on PATH).")
+        error("  Install Docker Desktop (Windows, macOS) or Docker Engine (Linux):")
+        error("  https://docs.docker.com/get-docker/")
         raise SystemExit(1)
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "check": False}
+    if subprocess.run(["docker", "compose", "version"], **quiet).returncode != 0:  # noqa: S603,S607
+        error("Docker Compose v2 is missing ('docker compose version' failed).")
+        error("  It ships with Docker Desktop; on Linux install the docker-compose-plugin package.")
+        raise SystemExit(1)
+    if subprocess.run(["docker", "info"], **quiet).returncode != 0:  # noqa: S603,S607
+        error("Docker is installed but not running (or this user cannot reach it).")
+        error("  Start Docker Desktop, or on Linux: sudo systemctl start docker")
+        if IS_POSIX:
+            error("  Permission denied on Linux? Add yourself to the docker group, then log in again:")
+            error("    sudo usermod -aG docker $USER")
+        raise SystemExit(1)
+    _DOCKER_CHECKED = True
 
 
 def run_compose(
@@ -365,14 +391,20 @@ def ensure_sandbox_running() -> None:
     files = AGENT_COMPOSE
     state = _ps_field(files, DEV_SERVICE, "State")
 
+    # The start marker is touched before a start, as `dev-up` does: without it
+    # the entrypoint only sleeps and the app never starts, so an agent started
+    # on a stopped sandbox left the app port unanswered (found in a project
+    # built from this template). A running sandbox is not touched.
     if not state:
         log("dev is not initialized yet - building and starting the stack (this runs once).")
-        run_compose(files, ["up", "-d", *DEV_SERVICES])
+        touch_start_marker()
+        run_compose(files, ["up", "-d", *DEV_SERVICES], with_github=True)
     elif state == "running":
         log("dev is already running - skipping image build.")
     else:
         log(f"dev is '{state}' - starting the existing container without rebuilding.")
-        run_compose(files, ["up", "-d", *DEV_SERVICES])
+        touch_start_marker()
+        run_compose(files, ["up", "-d", *DEV_SERVICES], with_github=True)
 
     if not wait_for_dev(files):
         log("Continuing anyway - the container may still be initializing.")
