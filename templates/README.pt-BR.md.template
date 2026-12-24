@@ -1,0 +1,185 @@
+<!--
+  Modelo do README em português (Brasil) — tradução de README.md.
+
+  README.md (inglês global) é o principal; este arquivo é a tradução para
+  leitores brasileiros. Mantenha os dois iguais em conteúdo: toda mudança no
+  README.md entra aqui no mesmo pull request. As seções de desenvolvimento
+  mais técnicas podem apontar para o README em inglês, mas o caminho do
+  leitor (Sobre, Como usar, Começo rápido, Solução de problemas) fica
+  completo nos dois idiomas.
+
+  Escreva em português simples e direto. Termos técnicos que o leitor vê na
+  tela (make, Docker, pull request, branch) ficam como estão.
+
+  Apague tudo daqui até o marcador de fechamento antes de commitar.
+-->
+
+<p align="center">🌐 <a href="README.md">English</a> · <b>Português (Brasil)</b></p>
+
+<div align="center">
+
+<h1>
+  <img src="docs/screenshots/logo.svg" width="56" alt="logo do <project-name>">
+  <br>
+  <project-name>
+</h1>
+
+<p><uma frase: o que é o projeto e para quem ele é></p>
+
+<p>
+  <a href="<github-repo-url>/actions/workflows/ci.yml"><img src="<github-repo-url>/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="<github-repo-url>/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-<license>-blue" alt="Licença"></a>
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL2%20%7C%20Windows-4c8bf5" alt="Plataformas">
+  <a href="<github-repo-url>/releases"><img src="https://img.shields.io/github/v/release/<owner>/<repo>?color=22c55e&label=release" alt="Última versão"></a>
+</p>
+
+<p>
+  <img src="docs/screenshots/00-overview-dark.png" width="880" alt="visão geral do <project-name>">
+</p>
+
+</div>
+
+---
+
+## Sumário
+
+- [Sobre](#sobre)
+- [Como usar](#como-usar)
+- [Capturas de tela](#capturas-de-tela)
+- [Repositório](#repositório)
+- [Como desenvolver](#como-desenvolver)
+- [Solução de problemas](#solução-de-problemas)
+- [Licença](#licença)
+
+## Sobre
+
+<2 a 4 frases. O que o projeto é, qual problema resolve e para quem. Escreva
+para alguém que nunca vai abrir o código e mesmo assim precisa entender por
+que ele existe.>
+
+> **Status**: <ex.: "Projeto educacional — não está pronto para produção." ou
+> "MVP completo." Apague esta linha quando o estado ficar óbvio pelo texto.>
+
+## Como usar
+
+<O caminho de quem só quer usar. Passos numerados. Não suponha que o leitor
+conhece o repositório.>
+
+1. <passo um — o que o leitor faz>
+2. <passo dois>
+3. <passo três>
+
+## Capturas de tela
+
+| | |
+|---|---|
+| ![<feature>](docs/screenshots/<name>-dark.png) | <o que o leitor está vendo> |
+
+## Repositório
+
+- **Código**: <github-repo-url>
+- **Downloads (releases)**: <github-repo-url>/releases
+- **Issues e discussões**: <github-repo-url>/issues
+
+## Como desenvolver
+
+### O que você precisa
+
+- Docker: [Docker Desktop](https://docs.docker.com/get-docker/) no Windows e no macOS, ou Docker Engine no Linux — **ele precisa estar rodando**
+- `git`
+- `make` no Linux, no macOS e no WSL2. No Windows sem WSL2, use Python 3.10+ e o script `scripts/dev-up.py` (os comandos têm os mesmos nomes)
+- Nada para os agentes de IA: opencode, Claude Code e Codex já vêm instalados dentro do container. Cada um pede login na primeira vez e guarda o login num volume do Docker
+
+> **Só quer ver funcionando?** `docker compose up` sobe o projeto em
+> qualquer sistema, sem precisar de mais nada além do Docker.
+
+### Começo rápido
+
+```bash
+git clone <github-repo-url>.git
+cd <repo>
+make start         # primeira vez: cria o .env, constrói a imagem e sobe o sandbox
+make claude-auto   # trabalhe com um agente de IA (ou opencode-auto, codex-auto)
+make shell         # ou programe na mão: um terminal dentro do sandbox
+make stop          # pare quando terminar (logins e dados ficam guardados)
+```
+
+`make start` termina quando o sandbox está no ar e mostra os próximos
+comandos. Pode rodar todo dia: ele não reconstrói o que já existe e não mexe
+num sandbox que já está rodando. Depois de mudar o Dockerfile, o entrypoint
+ou um arquivo de dependências, rode `make dev-build` uma vez.
+
+| Sistema | Começar | Agente de IA |
+|---|---|---|
+| **Linux** | `make start` | `make claude-auto` (ou `opencode-auto`, `codex-auto`) |
+| **macOS** | `make start` | `make claude-auto` |
+| **Windows + WSL2** | `make start` (dentro do WSL2) | `make claude-auto` |
+| **Windows (sem WSL2)** | `python scripts/dev-up.py start` | `python scripts/dev-up.py claude-auto` |
+
+No WSL2, clone o projeto em `~/` e não em `/mnt/c`: fica muito mais rápido.
+
+### Comandos
+
+| Comando | O que faz |
+|---|---|
+| `make start` | primeira vez ou dia a dia, em segundo plano |
+| `make stop` | para o sandbox (logins e dados ficam) |
+| `make shell` | terminal dentro do sandbox |
+| `make logs` | acompanha os logs (Ctrl-C para de acompanhar, não para o sandbox) |
+| `make doctor` | verifica Docker, imagem, token do GitHub e o login de cada agente |
+| `make agents-upgrade` | atualiza todos os agentes de IA para a última versão |
+| `make check` | testes + lint + build |
+
+A lista completa e os detalhes técnicos estão no [README em inglês](README.md#how-to-develop).
+
+## Solução de problemas
+
+### `Docker is installed but not running` ou `Cannot connect to the Docker daemon`
+
+Abra o Docker Desktop (Windows, macOS) e espere ele dizer que está rodando.
+No Linux: `sudo systemctl start docker`. Se aparecer `permission denied` no
+Linux, seu usuário não está no grupo `docker`:
+
+```bash
+sudo usermod -aG docker "$USER"   # depois saia e entre de novo na sessão
+```
+
+### `make` não funciona no Windows
+
+No Windows sem WSL2, o `make` não tem um shell POSIX. Use o WSL2
+(recomendado) ou o script em Python, com os mesmos nomes de comando:
+
+```powershell
+python scripts/dev-up.py start
+```
+
+### `/bin/bash^M: bad interpreter` ou `$'\r': command not found`
+
+Os scripts vieram com finais de linha do Windows (CRLF). Baixe os arquivos de
+novo com LF:
+
+```bash
+git rm --cached -r . >/dev/null
+git reset --hard
+```
+
+### A porta já está em uso
+
+Escolha outra porta no host:
+
+```bash
+HOST_PORT=8090 make start
+```
+
+### Começar do zero
+
+```bash
+make reset    # apaga os volumes, INCLUSIVE os logins dos agentes
+make start
+```
+
+Outros casos estão no [README em inglês](README.md#troubleshooting).
+
+## Licença
+
+<license-name>. Veja [LICENSE](LICENSE).

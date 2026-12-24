@@ -17,9 +17,18 @@
   - Always keep the Repository section and the badge links: a reader should
     always be one click from the source.
   - Screenshots are captured with `make screenshots` — see docs/screenshots/.
+  - Two languages: this file is the global-English README, and
+    README.pt-BR.md (from README.pt-BR.md.template) is its Brazilian
+    Portuguese translation. Keep the language switcher on top of BOTH, and
+    update both in the same pull request — a translation that lags is a
+    README that lies to half the readers.
+  - Global English: short sentences, common words, no idioms or slang. Many
+    readers use English as a second language or read through a translator.
 
   Strip everything from here to the closing marker before committing.
 -->
+
+<p align="center">🌐 <b>English</b> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
 
 <div align="center">
 
@@ -143,7 +152,8 @@ Full contract: `docs/openapi.yaml` (or `docs/api.md`).
 ### Prerequisites
 
 - <runtime and version, e.g. Go 1.22 / Node 20 / Docker>
-- `make` (all commands below are Make targets)
+- Docker: [Docker Desktop](https://docs.docker.com/get-docker/) on Windows and macOS, or Docker Engine on Linux — **it must be running**
+- `make` (all commands below are Make targets; on native Windows use the Python launcher instead)
 - Nothing for the AI agents: opencode, Claude Code and Codex are installed in the dev image. `make opencode-auto`, `make claude-auto` or `make codex-auto` starts one (drop `-auto` to have it ask before each action); it asks for its login once and keeps it in a Docker volume. `make <agent>-upgrade` (or `agents-upgrade`) moves an agent to its latest release, and `make doctor` checks Docker, the image and every login at once
 
 > **Demo, on any OS**: `docker compose up` starts the project with **no host
@@ -158,10 +168,10 @@ are the POSIX interface; native Windows has an equivalent Python launcher.
 
 | Platform | Recommended command | In-container AI agent |
 |---|---|---|
-| **Linux** | `make dev-up` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
-| **macOS** | `make dev-up` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
-| **Windows + WSL2** | `make dev-up` (inside WSL2) | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
-| **Windows native** | `python scripts/dev-up.py dev-up` | ✅ `python scripts/dev-up.py opencode-auto` (or `claude-auto`, `codex-auto`) |
+| **Linux** | `make start` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **macOS** | `make start` | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **Windows + WSL2** | `make start` (inside WSL2) | ✅ `make opencode-auto` / `claude-auto` / `codex-auto` |
+| **Windows native** | `python scripts/dev-up.py start` | ✅ `python scripts/dev-up.py opencode-auto` (or `claude-auto`, `codex-auto`) |
 
 `make` is the recommended interface on POSIX hosts; the Python launcher exists
 because native Windows has no POSIX shell. Both read the same Compose files as
@@ -182,11 +192,11 @@ because native Windows has no POSIX shell. Both read the same Compose files as
 #### Windows — native (PowerShell)
 
 ```powershell
-.\scripts\dev-up.ps1 dev-up     # or: python scripts\dev-up.py dev-up
+.\scripts\dev-up.ps1 start      # or: python scripts\dev-up.py start
 ```
 
 > If PowerShell blocks the script, run
-> `powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 dev-up`.
+> `powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 start`.
 
 #### Windows — WSL2
 
@@ -196,30 +206,52 @@ rather than `/mnt/c` for reliable file watching and much faster hot reload.
 ### Quick start
 
 ```bash
-make dev-up      # start the dev environment (does not rebuild)
-make check       # run tests, lint, and build
-make dev-down    # stop
+git clone <github-repo-url>.git
+cd <repo>
+make start         # first run: creates .env, builds the image, starts the sandbox
+make claude-auto   # work with an AI agent (or opencode-auto, codex-auto)
+make shell         # or code by hand: a shell inside the sandbox
+make stop          # stop when you are done (logins and data are kept)
 ```
 
-`dev-up` ends on the log stream: Ctrl-C stops the logs, not the containers.
-After an edit to a Dockerfile, the entrypoint, or a dependency manifest, run
-`make dev-build` once — `dev-up` deliberately does not rebuild.
+`make start` returns when the sandbox is up and prints the next commands. Run
+it again any day: it builds nothing that already exists and leaves a running
+sandbox alone. After an edit to a Dockerfile, the entrypoint, or a dependency
+manifest, run `make dev-build` once — starting never rebuilds.
 
 ### Commands
 
 | Command | What it does |
 |---|---|
+| `make start` | first run or everyday start, in the background |
+| `make stop` | stop the sandbox (logins and data are kept) |
+| `make shell` | a shell inside the sandbox |
+| `make logs` | follow the logs (Ctrl-C stops following, not the sandbox) |
+| `make doctor` | check Docker, the image, the token and every agent login |
+| `make agents-upgrade` | move every AI agent to its latest release |
 | `make check` | tests + lint + build |
-| `make dev-up` | start the dev environment (does not rebuild) |
+| `make dev-up` | start in the foreground, ending on the log stream |
 | `make dev-restart` | restart it: `dev-down` then `dev-up` |
 | `make dev-build` | rebuild the dev image after Dockerfile/dependency changes |
-| `make dev-shell` | shell inside the dev environment |
 | `make screenshots` | regenerate the README screenshots |
 <!-- optional — keep for a project that ships a binary
 | `make release` | build the distributable archives for every platform |
 -->
 
 ## Troubleshooting
+
+### `Docker is installed but not running`, or `Cannot connect to the Docker daemon`
+
+Start Docker Desktop (Windows, macOS) and wait until it says it is running,
+or on Linux run `sudo systemctl start docker`. On Linux, `permission denied`
+means your user is not in the `docker` group:
+
+```bash
+sudo usermod -aG docker "$USER"   # then log out and back in
+```
+
+`make doctor` checks Docker, the image, the GitHub token and every agent
+login in one go.
 
 ### `make` fails with `"test -x" is not recognized` on Windows
 

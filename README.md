@@ -1,185 +1,261 @@
+<p align="center">🌐 <b>English</b> · <a href="README.pt-BR.md">Português (Brasil)</a></p>
+
 <div align="center">
 
 # 🧭 Engineering Workflow
 
-**Start any project with an AI-agent workflow that already works — for opencode, Claude Code and Codex.**
+**Start any project with an AI-agent workflow that already works — with Claude Code, opencode or Codex, or with no AI at all.**
 
-A methodology, starter templates and a ready dev sandbox: copy them into a project,
-fill in a few values, and your agent knows how to branch, test, open pull requests
-and release — inside a container, on any OS.
+Templates, rules and a ready Docker dev sandbox. Point your AI agent at this
+library and it sets up your project: branches, tests, pull requests, CI,
+releases, and a sandbox you start with one command, on Windows, macOS or Linux.
 
-[![License: Proprietary](https://img.shields.io/badge/license-Proprietary-red)](#license)
+[![License: Proprietary](https://img.shields.io/badge/license-Proprietary-red)](#-license)
 [![Templates](https://img.shields.io/badge/templates-100%2B-8250df)](templates/)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL2%20%7C%20Windows-4c8bf5)](#platforms)
-[![Validated](https://img.shields.io/badge/validated-%60make%20check%60-22c55e)](#validation)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL2%20%7C%20Windows-4c8bf5)](#-before-you-start)
+[![Validated](https://img.shields.io/badge/validated-%60make%20check%60-22c55e)](#-working-on-this-library)
 
 </div>
 
+## 📑 Table of contents
+
+- [✨ What you get](#-what-you-get)
+- [✅ Before you start](#-before-you-start)
+- [🚀 Set up a project](#-set-up-a-project)
+- [🛠️ Every day in your project](#️-every-day-in-your-project)
+- [⬆️ Keep it up to date](#️-keep-it-up-to-date)
+- [🩺 Troubleshooting](#-troubleshooting)
+- [⚙️ How it works](#️-how-it-works)
+- [📚 Reference](#-reference)
+- [🔧 Working on this library](#-working-on-this-library)
+- [🤝 Contributing](#-contributing)
+- [📄 License](#-license)
+
 ## ✨ What you get
 
-- **One set of rules for every agent.** `AGENTS.md` and three instruction files
-  (workflow, testing, memory) hold the rules. opencode, Claude Code and Codex all
-  read them, so switching agents changes nothing about how the work is done.
-- **A dev sandbox with the agents inside.** opencode, Claude Code and Codex are
-  installed in the project's Docker image. `make opencode-auto`, `make
-  claude-auto` or `make codex-auto` starts one, working in the container, not on
-  your machine. Use whichever you like, or switch between them.
-- **Sign in once.** Each agent asks for its API key or account the first time and
-  keeps it in a Docker volume. Restarts and rebuilds keep you signed in.
-- **Upgrades in one command.** `make opencode-upgrade`, `claude-upgrade` or
-  `codex-upgrade` finds the latest release, updates the pin, rebuilds, and keeps
-  your login. `make agents-upgrade` does all three.
-- **A workflow that holds.** Issue → branch → PR → merge, `dev`/`main` branches,
-  release-only CI, a branch gate, secret-file guards, and a validator
-  (`make check`) that fails on the mistakes past projects actually made.
-- **Release tooling** for projects that ship a binary: multi-platform archives,
-  checksums, Windows icons and version info, a verified GitHub Release.
+- **One command to start.** `make start` checks Docker, creates your `.env`,
+  builds the image if needed, starts the sandbox in the background, and tells
+  you what to run next.
+- **AI agents already installed.** Claude Code, opencode and Codex live inside
+  the project's Docker image. `make claude-auto` (or `opencode-auto`,
+  `codex-auto`) starts one inside the container, not on your machine.
+- **Or code by hand.** `make shell` opens a terminal inside the same sandbox,
+  with every tool the project needs. No AI is required for anything.
+- **Sign in once.** Each agent asks for its login the first time and keeps it
+  in a Docker volume. Restarts and rebuilds keep you signed in.
+- **Upgrade in one command.** `make agents-upgrade` moves every agent to its
+  latest release and keeps your logins.
+- **Windows, macOS and Linux.** The same command names work everywhere. On
+  Windows without WSL2, run them through `python scripts/dev-up.py`.
+- **One set of rules for every agent.** `AGENTS.md` and three instruction
+  files (workflow, testing, memory) tell every agent how to work: issue →
+  branch → pull request → merge, tests before a merge, no secrets in commits.
+- **Your secrets stay hidden.** Inside the sandbox, `.env` is an empty
+  read-only file for every agent, and the sandbox refuses to start while
+  another secret file is in the project.
+- **Release tooling** for projects that ship a program: archives for every
+  platform, checksums, Windows icons, and a verified GitHub Release.
 
-## 🚀 Quick start
+## ✅ Before you start
 
-**New or existing project:**
+You need three things. The table says how to get each one on your system.
 
-1. Copy `templates/PROJECT_CONTEXT.md.template` into your project as
-   `PROJECT_CONTEXT.md` and fill it in (name, stack, commands).
-2. Copy `WORKFLOW_PROMPT.md` into your project.
-3. Open the project with any agent and say:
-   *"Use the workflow prompt to configure this project."*
+| You need | Linux | macOS | Windows |
+|---|---|---|---|
+| **Docker**, running | [Docker Engine](https://docs.docker.com/engine/install/) + Compose plugin | [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) | [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with the WSL2 backend |
+| **Git** | your package manager | `xcode-select --install` | [Git for Windows](https://git-scm.com/download/win), or Git inside WSL2 |
+| **make** | usually installed (`sudo apt install make`) | `xcode-select --install` | inside WSL2 (recommended), **or** Python 3.10+ to use `scripts/dev-up.py` |
 
-The agent fills in `AGENTS.md`, the Makefile, the sandbox, CI and the GitHub setup,
-replacing every placeholder with your project's values. For an **empty
-repository**, say *"prepare the repository"* instead: the agent does the setup
-only, with no application code, and stops at the first setup PR.
+To use AI you also need an account or API key for at least one agent:
+[Claude Code](https://claude.com/claude-code), [opencode](https://opencode.ai)
+or [Codex](https://developers.openai.com/codex). You do not install the agents
+yourself: they come inside the sandbox.
 
-## 🛠️ Everyday use (in a project built from these templates)
+> [!TIP]
+> **On Windows, use WSL2 if you can.** Install it with `wsl --install` in an
+> administrator PowerShell, open Ubuntu, and work from your Linux home folder
+> (`~/`), not `/mnt/c`. Every `make` command then works as on Linux, and file
+> changes are much faster.
 
-**1. Start the sandbox** (first time: builds the image):
+On Linux, add yourself to the `docker` group once, so Docker works without
+`sudo`: `sudo usermod -aG docker "$USER"`, then log out and back in.
+
+## 🚀 Set up a project
+
+This works for a **new** project and for an **existing** one. The agent reads
+what is already there and only adds what is missing.
+
+**1. Get this library** next to your project:
 
 ```bash
-make dev-up
+git clone https://github.com/<owner>/engineering-workflow.git
 ```
 
-**2. In a second terminal, start your agent.** Pick one. The first run asks you to
-sign in (paste an API key or log in with your account), and the login is kept
-from then on:
+**2. Describe your project.** Copy the context template into your project and
+fill it in: name, what it does, its language and its commands. Short answers
+are fine.
 
-| | opencode | Claude Code | Codex |
+```bash
+cp engineering-workflow/templates/PROJECT_CONTEXT.md.template my-project/PROJECT_CONTEXT.md
+```
+
+**3. Ask your agent to set it up.** Open your agent in your project folder (on
+your computer, for this first step only) and say:
+
+> *"Read `../engineering-workflow/WORKFLOW_PROMPT.md` and use it to configure
+> this project. The templates are in `../engineering-workflow/templates/`."*
+
+The agent fills in `AGENTS.md`, the Makefile, the Docker sandbox, the CI and
+the GitHub settings, replacing every placeholder with your project's values.
+For an empty repository, add *"prepare the repository only"*: it does the
+setup, writes no application code, and stops at the first pull request.
+
+**4. Start the sandbox:**
+
+```bash
+cd my-project
+make start
+```
+
+From now on you work inside the sandbox. See the next section.
+
+<details>
+<summary>No AI agent? Set up by hand</summary>
+
+Copy the templates you need and replace each `<placeholder>`:
+
+```bash
+cp engineering-workflow/templates/AGENTS.md.template          my-project/AGENTS.md
+cp engineering-workflow/templates/Makefile.template           my-project/Makefile
+cp engineering-workflow/templates/Dockerfile.template         my-project/Dockerfile
+cp engineering-workflow/templates/docker-compose.yml.template my-project/docker-compose.yml
+```
+
+Copy files one by one and drop the `.template` suffix; do not copy the whole
+folder. The [placeholder table](#-reference) says what to put in each one.
+
+</details>
+
+## 🛠️ Every day in your project
+
+These commands work in every project set up with this library.
+
+| I want to… | Linux, macOS, WSL2 | Windows without WSL2 |
+|---|---|---|
+| **start** (first time and every day) | `make start` | `python scripts/dev-up.py start` |
+| work with Claude Code | `make claude-auto` | `python scripts/dev-up.py claude-auto` |
+| work with opencode | `make opencode-auto` | `python scripts/dev-up.py opencode-auto` |
+| work with Codex | `make codex-auto` | `python scripts/dev-up.py codex-auto` |
+| code by hand (a shell inside) | `make shell` | `python scripts/dev-up.py shell` |
+| follow the logs | `make logs` | `python scripts/dev-up.py logs` |
+| check that everything is fine | `make doctor` | `python scripts/dev-up.py doctor` |
+| run the tests and checks | `make check` | inside `shell`: `make check` |
+| stop | `make stop` | `python scripts/dev-up.py stop` |
+| see every command | `make help` | `python scripts/dev-up.py help` |
+
+**Auto or not?** The `-auto` commands let the agent work without asking before
+each action. That is safe enough because it runs **inside the container**: it
+can change your project folder, but not the rest of your computer. Drop
+`-auto` (`make claude`) to approve each action yourself.
+
+| | Claude Code | opencode | Codex |
 |---|---|---|---|
-| **work without prompts** | `make opencode-auto` | `make claude-auto` | `make codex-auto` |
-| ask before each action | `make opencode` | `make claude` | `make codex` |
-| upgrade to the latest release | `make opencode-upgrade` | `make claude-upgrade` | `make codex-upgrade` |
-| what "auto" does | `--auto`: approves what `opencode.json` does not deny | `--dangerously-skip-permissions`: no prompts | `--dangerously-bypass-approvals-and-sandbox`: no prompts |
-| `.env` protection in auto mode | yes: masked in the sandbox, plus `opencode.json` deny rules | yes: masked in the sandbox, plus `.claude/settings.json` deny rules | yes: masked in the sandbox (Codex has no file deny list, so this is its only guard) |
+| without prompts | `make claude-auto` | `make opencode-auto` | `make codex-auto` |
+| asks before each action | `make claude` | `make opencode` | `make codex` |
+| `.env` protection | hidden in the sandbox + deny list | hidden in the sandbox + deny list | hidden in the sandbox |
 
-Auto mode lets the agent run commands without asking. That is safe enough
-because it runs **inside the container**: it can change your project folder,
-but not the rest of your machine. Claude asks once to confirm bypass mode, and
-remembers the answer.
-
-**3. The rest of the day:**
+## ⬆️ Keep it up to date
 
 | I want to… | Run |
 |---|---|
-| check that everything is ready | `make doctor` (Docker, image, GitHub token, sandbox, each agent's login) |
-| run every test and lint | `make check` |
-| see versions, logins and newer releases | `make agents-version` |
-| upgrade every agent at once | `make agents-upgrade` |
-| apply a Dockerfile change | `make dev-build` (`dev-up` tells you when it's needed) |
-| open a shell in the sandbox | `make dev-shell` |
-| stop / restart | `make dev-down` / `make dev-restart` |
-| create `.env` from the example | `make setup` (once; it never overwrites) |
-| publish `docs/wiki/` to the GitHub wiki | `make wiki-push` |
-| wipe everything, logins included | `make reset` |
+| upgrade every AI agent to its latest release | `make agents-upgrade` |
+| upgrade one agent | `make claude-upgrade` (or `opencode-upgrade`, `codex-upgrade`) |
+| see agent versions, logins and newer releases | `make agents-version` |
+| apply a change to the Dockerfile | `make dev-build` (`make start` tells you when) |
+| bring a project up to the newest workflow | `git pull` in this library, then ask your agent: *"Read `../engineering-workflow/WORKFLOW_PROMPT.md` and update this project's workflow to it."* |
 
-On native Windows, run `python scripts/dev-up.py <command>`; the command names are
-the same (`dev-up`, `opencode-auto`, `claude-auto`, `codex-auto`, `doctor`, ...).
+Logins survive upgrades and rebuilds. Only `make reset` signs you out: it
+deletes the sandbox's volumes, including the logins and any local database.
+
+## 🩺 Troubleshooting
+
+Run `make doctor` first. It checks Docker, the image, the GitHub token, the
+sandbox and every agent's login, and says what to do for each problem.
+
+**"Docker is installed but not running"**: start Docker Desktop and wait
+until it says it is running. On Linux: `sudo systemctl start docker`.
+
+**"permission denied" when talking to Docker (Linux)**: your user is not in
+the `docker` group. Run `sudo usermod -aG docker "$USER"`, then log out and in.
+
+**"host port … is already in use"**: another program uses the port. Start
+on another one: `HOST_PORT=8090 make start`.
+
+**"the dev image is out of date"**: the Dockerfile changed since the image
+was built. Run `make dev-build`, then `make start`. Logins are kept.
+
+**`make` fails on Windows** (`'test' is not recognized`, `missing separator`):
+`make` needs a POSIX shell. Use WSL2, or the same command through Python:
+`python scripts/dev-up.py start`. If PowerShell blocks scripts, run
+`powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 start`.
+
+**`/bin/bash^M: bad interpreter` or `$'\r': command not found`**: the scripts
+were checked out with Windows line endings. Fix the checkout once:
+
+```bash
+git rm --cached -r . >/dev/null && git reset --hard
+```
+
+**The app does not answer, or the agent cannot reach the internet**:
+`make stop`, then `make start`. If it persists, run `make doctor`.
+
+**Start completely fresh**: `make reset` (signs every agent out), then
+`make start`.
 
 ## ⚙️ How it works
 
 ```text
-your terminal ── make <agent>-auto ─▶ docker compose ──▶ dev sandbox (Linux container)
-                                                          ├─ /workspace      ← your project (bind mount)
-                                                          ├─ opencode, claude, codex   (installed in the image, pinned)
-                                                          └─ logins          ← named volumes, one set per project
+your terminal ── make start / make claude-auto ──▶ docker compose ──▶ dev sandbox (Linux container)
+                                                                     ├─ /workspace   ← your project folder
+                                                                     ├─ claude, opencode, codex  (pinned in the image)
+                                                                     └─ logins       ← Docker volumes, one set per project
 ```
 
 - **The rules live in the repository.** `AGENTS.md` is the project's handbook.
-  opencode loads it plus `.opencode/instructions/*.md` through `opencode.json`.
-  Claude Code reads `CLAUDE.md`, which imports the same files. Codex reads
-  `AGENTS.md` natively.
-- **The agents live in the image.** The `Dockerfile` pins each agent's version,
-  so everyone on the project runs the same one, from any host OS. Nothing is
-  mounted from your machine except the project, your git config and your GitHub
-  CLI login.
-- **The logins live in volumes.** Each agent writes its own credentials to its
-  state folder (`~/.claude`, `~/.codex`, `~/.local/share/opencode`), and each of
-  those folders is a named Docker volume. Re-creating or rebuilding the container
-  keeps them. No API key passes through a compose variable.
-- **The image knows what it was built from.** `make dev-build` labels the image
-  with a hash of the `Dockerfile` and the files it copies. If you edit them,
-  `dev-up` stops and tells you to rebuild, instead of quietly running the old one.
-- **The guards are layered.** The container is the outer boundary, which is why
-  auto mode can skip prompts. Inside it, `.env` is an empty read-only file for
-  every agent, and the sandbox refuses to start while another secret file is in
-  the checkout; opencode and Claude Code also deny reading `.env` files through
-  their own configs. CI runs on release PRs, a branch gate checks
-  branch names, and `make check` fails loudly rather than reporting a run that
-  did nothing.
+  Claude Code reads `CLAUDE.md`, which imports it and the instruction files;
+  opencode loads them through `opencode.json`; Codex reads `AGENTS.md`.
+- **The agents live in the image.** The `Dockerfile` pins each agent's
+  version, so everyone on the project runs the same one, on any system.
+  Nothing comes from your computer except the project, your git config and
+  your GitHub CLI login.
+- **The logins live in volumes.** Each agent saves its own login in a named
+  Docker volume, so re-creating or rebuilding the container keeps it. No API
+  key goes through a config file.
+- **The image knows what it was built from.** If you edit the Dockerfile,
+  `make start` stops and tells you to run `make dev-build`, instead of quietly
+  running the old image.
+- **The guards are layered.** The container is the outer wall, which is why
+  auto mode can skip prompts. Inside it, `.env` is hidden from every agent.
+  CI runs on release pull requests, a branch gate checks branch names, and
+  `make check` fails loudly instead of reporting a run that did nothing.
 
-<a id="platforms"></a>
+`WORKFLOW_PROMPT.md` is the 6-phase prompt the agent follows when it sets up or
+updates a project:
 
-## 🖥️ Platforms
-
-| Platform | Start the sandbox | Run an agent |
-|---|---|---|
-| Linux | `make dev-up` | `make opencode-auto` / `claude-auto` / `codex-auto` |
-| macOS | `make dev-up` | `make opencode-auto` / `claude-auto` / `codex-auto` |
-| Windows + WSL2 | `make dev-up` (inside WSL2) | `make opencode-auto` / `claude-auto` / `codex-auto` |
-| Windows (native) | `python scripts/dev-up.py dev-up` | `python scripts/dev-up.py opencode-auto` (or `claude-auto`, `codex-auto`) |
-
-To just see a project run, use `docker compose up`. It needs nothing but Docker.
-
-## 🧭 The methodology
-
-`WORKFLOW_PROMPT.md` is a 6-phase prompt an agent runs against a project:
-
-| Phase | Purpose |
+| Phase | What happens |
 |-------|---------|
-| **1. Inspect** | Understand the project's current state |
-| **2. Configure** | Set up or update project-specific configuration |
-| **3. Identify** | Find workflow improvements and gaps |
-| **4. Improve** | Update the workflow in place with justified changes |
-| **5. Record** | Log improvements in the changelog |
-| **6. Validate** | Verify correctness and that no secrets leaked |
+| **1. Inspect** | read the project as it is now |
+| **2. Configure** | add or update the project's configuration |
+| **3. Identify** | find gaps in the workflow |
+| **4. Improve** | fix them in place, each with a reason |
+| **5. Record** | write down what changed and why |
+| **6. Validate** | check that everything works and no secret leaked |
 
-The agent **adapts** the files rather than copying them. Placeholders get real
-values, sections that don't apply are deleted, and this library's own changelog
-is stripped. A file that still carries another project's commands or history is
-a defect.
+The agent **adapts** the files instead of copying them: placeholders get real
+values, sections that do not apply are deleted, and nothing about this library
+(its history, its issue numbers) ends up in your project.
 
-<a id="validation"></a>
-
-## 🔧 Working on this library
-
-```bash
-make dev                 # opencode in auto mode on this repo
-make dev AGENT=claude    # or AGENT=codex
-make check               # validate everything (the same thing CI runs)
-make agents-version      # host versions of the three agents
-make agents-upgrade      # update whichever are installed
-```
-
-`make check` runs `scripts/validate.py` (standard library only), which holds
-75+ regression guards: configs parse, templates keep their placeholders, the
-secret guards deny real secrets, the sandbox keeps logins, the launcher and the
-Makefile agree, and more. Every check is listed in [AGENTS.md](AGENTS.md).
-
-| I want to… | Read |
-|---|---|
-| understand the full workflow and agent rules | [AGENTS.md](AGENTS.md) |
-| run the workflow methodology | [WORKFLOW_PROMPT.md](WORKFLOW_PROMPT.md) |
-| report an issue or contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
-
-## 📦 Templates available
+## 📚 Reference
 
 <details>
 <summary>Every template, and what it is for</summary>
@@ -188,6 +264,8 @@ Makefile agree, and more. Every check is listed in [AGENTS.md](AGENTS.md).
 |----------|---------|
 | `PROJECT_CONTEXT.md.template` | Structured project context — identity, stack, architecture, design decisions, status, and backlog; fills AGENTS.md placeholders automatically |
 | `README.md.template` | Reader-first README: About and How to use first, developer detail last, always with a GitHub repository link |
+| `README.pt-BR.md.template` | The same README in Brazilian Portuguese, linked both ways from the top; update both in one pull request |
+| `SECURITY.md.template` | How to report a vulnerability privately (GitHub private reporting), and which versions get fixes |
 | `AGENTS.md.template` | Starter agent configuration for your project |
 | `opencode.json.template` | OpenCode config with agents and permissions |
 | `Makefile.template` | `make check` target running every check in one command, plus opt-in compose targets |
@@ -245,8 +323,6 @@ Makefile agree, and more. Every check is listed in [AGENTS.md](AGENTS.md).
 | `NOTICE.template` | Attribution for those Apache-2.0 dependencies — Apache-2.0 section 4 requires the attribution to travel with the distribution |
 
 </details>
-
-## 🔖 Placeholders
 
 <details>
 <summary>Every placeholder, and what to set it to</summary>
@@ -308,25 +384,38 @@ because it needs no configuration and must ship byte-for-byte.
 
 </details>
 
-## 🧠 Philosophy
+## 🔧 Working on this library
 
-- **Conditional over mandatory** — Rules use "when applicable", "if the project provides..."
-- **Project-specific values stay out** — The workflow never contains project names, URLs, or credentials
-- **Prefer automation** — Scripts and CI over long manual instructions
-- **Parallel when beneficial** — Parallel agents for independent tasks, sequential for dependent ones
-- **Documentation accuracy** — Verify claims match actual project state
+```bash
+make check               # validate everything (the same thing CI runs)
+make dev                 # opencode in auto mode on this repository
+make dev AGENT=claude    # or AGENT=codex
+make agents-version      # versions of the three agents on your computer
+make agents-upgrade      # update the ones that are installed
+```
 
-## ⚠️ What this library does not do
+`make check` runs `scripts/validate.py` (Python standard library only), which
+holds 80+ regression guards: configs parse, templates keep their placeholders,
+the secret guards deny real secrets, the sandbox keeps logins, the launcher and
+the Makefile agree, and more. Each check guards a mistake a real project made,
+and every one is listed in [AGENTS.md](AGENTS.md).
 
-- **No application code.** This is a template library only — there is no backend, frontend, or runtime to execute.
-- **`make check` validates shape, not behavior.** It asserts file structure, placeholders, and workflow guardrails; it does not build or test a consuming project.
-- **Release workflow changes are unverified until they run.** A workflow change proves nothing until a tagged run executes it — skipped is not passed.
+| I want to… | Read |
+|---|---|
+| understand the full workflow and agent rules | [AGENTS.md](AGENTS.md) |
+| run the workflow methodology | [WORKFLOW_PROMPT.md](WORKFLOW_PROMPT.md) |
+| report an issue or contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
+
+**What this library does not do:** it has no application code; `make check`
+validates the shape of the templates, not the behaviour of a project built
+from them; and a release workflow change is unverified until a tagged run
+executes it. Skipped is not passed.
 
 ## 🤝 Contributing
 
-Issues, ideas, and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues, propose changes, and send patches. The review bar is the same for human and agent-written code — say what was verified and what was not.
-
-<a id="license"></a>
+Issues, ideas and pull requests are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md). The review bar is the same for human and
+agent-written code: say what was checked and what was not.
 
 ## 📄 License
 

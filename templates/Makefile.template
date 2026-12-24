@@ -19,7 +19,8 @@ RELEASE_COMPONENT ?= <backend-directory>
         dev-agent dev-opencode dev-opencode-auto dev-claude dev-claude-auto dev-codex dev-codex-auto \
         opencode opencode-auto claude claude-auto codex codex-auto agents-version \
         agents-upgrade opencode-upgrade claude-upgrade codex-upgrade doctor check-image image-inputs-hash \
-        preflight check-secrets prepare-agent-mounts screenshots
+        preflight check-secrets prepare-agent-mounts screenshots check-docker ensure-up dev-agent-guard \
+        start stop logs
 
 # README/docs screenshot harness. Ships from day one (see scripts/screenshots.mjs);
 # it refuses to write a blank or error-state capture.
@@ -106,9 +107,18 @@ DEV_IMAGE ?= $(shell sed -n 's/^name:[[:space:]]*//p' docker-compose.yml | head 
 # (`-include .env .env.local` is the usual way to load local config) would
 # print "Makefile" in place of every target name.
 help:
+	@printf '\n  \033[1mStart here\033[0m\n'
+	@printf '  \033[36m%-30s\033[0m %s\n' "make start" "first run or everyday start (sandbox in the background)" \
+	  "make claude-auto" "work with Claude Code (also: opencode-auto, codex-auto)" \
+	  "make shell" "a shell inside the sandbox, to code or run commands by hand" \
+	  "make logs" "follow the app's logs" \
+	  "make stop" "stop the sandbox (logins and data are kept)" \
+	  "make doctor" "check Docker, the image, the token and every login" \
+	  "make agents-upgrade" "move every agent to its latest release"
+	@printf '\n  \033[1mAll commands\033[0m\n'
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
 	@printf '\n  \033[36m%-30s\033[0m %s\n' "docker compose up" "run the project with no host prerequisites (any OS)"
-	@printf '  \033[36m%-30s\033[0m %s\n' "scripts/dev-up.py" "native Windows: python scripts/dev-up.py dev-up"
+	@printf '  \033[36m%-30s\033[0m %s\n' "scripts/dev-up.py" "native Windows: python scripts/dev-up.py start (same command names)"
 	@printf '\n  %s\n' "dev-up does not rebuild: run make dev-build after a Dockerfile or"
 	@printf '  %s\n' "entrypoint change. dev-restart is dev-down followed by dev-up."
 	@printf '\n  %s\n' "Agents: make opencode | claude | codex, each with an -auto variant."
@@ -238,7 +248,27 @@ clean: ## Remove build and cache artifacts
 # Refuses to start as root, and pre-creates the read-only mount sources the
 # agent overlay needs. Missing mount sources are fatal on Windows and create
 # root-owned directories on Linux, so they are created here rather than assumed.
-preflight: check-identity check-secrets check-port prepare-agent-mounts
+preflight: check-docker check-identity check-secrets check-port prepare-agent-mounts
+
+# Docker first: every later step calls it, and with Docker Desktop closed (or
+# the service stopped) the first compose call fails with a socket error that
+# names neither Docker nor the fix. Two separate questions, two messages: is
+# it installed, and is it running.
+check-docker:
+	@command -v docker >/dev/null 2>&1 || { \
+	  echo "ERROR: Docker is not installed (no 'docker' command on PATH)." >&2; \
+	  echo "       Install Docker Desktop (Windows, macOS) or Docker Engine (Linux): https://docs.docker.com/get-docker/" >&2; \
+	  exit 1; }
+	@docker compose version >/dev/null 2>&1 || { \
+	  echo "ERROR: Docker Compose v2 is missing ('docker compose version' failed)." >&2; \
+	  echo "       It ships with Docker Desktop; on Linux install the docker-compose-plugin package." >&2; \
+	  exit 1; }
+	@docker info >/dev/null 2>&1 || { \
+	  echo "ERROR: Docker is installed but not running (or this user cannot reach it)." >&2; \
+	  echo "       Start Docker Desktop, or on Linux: sudo systemctl start docker" >&2; \
+	  echo "       Permission denied on Linux? Add yourself to the docker group, then log in again:" >&2; \
+	  echo "         sudo usermod -aG docker \$$USER" >&2; \
+	  exit 1; }
 
 # The sandbox masks `.env` (docker-compose.yml). Any other secret file in the
 # checkout — `.env.local`, `.envrc`, a nested `.env` — would be readable by every
@@ -370,7 +400,7 @@ DEV_START_MARKER ?= <start-marker>
 # dev-up starts the developer loop and does NOT pass `--build`. Building on
 # every start is what made `dev-up` behave like `dev-build`: BuildKit resolves
 # the base-image metadata and prints a full step list even on a cache hit,
-# costing seconds on every run (eznit #103). Compose still builds an image that
+# costing seconds on every run (seen in a project built from this template). Compose still builds an image that
 # does not exist yet when a started service needs it, so a cold checkout is
 # unaffected. What stops being automatic is an edit to a Dockerfile or to a
 # script COPYed into the image — `make dev-build` is that path, and it exists
@@ -394,6 +424,25 @@ dev-up: preflight check-image ## Start the dev sandbox (does not rebuild; see de
 	  token="$$(scripts/resolve-gh-token.sh 2>/dev/null)"; \
 	  GH_TOKEN="$$token" GITHUB_TOKEN="$$token" $(COMPOSE_UP) up -d --force-recreate dev
 	@$(COMPOSE_UP) logs -f dev
+
+# The one command a new developer needs, and the everyday start. It does what
+# the first run needs and nothing it does not: Docker checked, `.env` created
+# once (never overwritten), the image built only if it does not exist, the
+# sandbox started IN THE BACKGROUND (no log stream to mistake for a hang), and
+# the next commands printed. A sandbox that is already running is left alone,
+# so an agent working in it keeps its session. `dev-up` stays for whoever
+# wants the log stream in the foreground.
+start: setup preflight check-image ensure-up ## First run or everyday start: config, image, sandbox in the background
+	@printf '\n  \033[32mThe dev sandbox is running.\033[0m\n\n'
+	@if [ -n "$(HOST_PORT)" ]; then printf '  %-28s %s\n' "App" "http://localhost:$(HOST_PORT)"; fi
+	@printf '  %-28s %s\n' "Work with an AI agent" "make claude-auto | make opencode-auto | make codex-auto"
+	@printf '  %-28s %s\n' "Code by hand (shell inside)" "make shell"
+	@printf '  %-28s %s\n' "Watch the logs" "make logs"
+	@printf '  %-28s %s\n' "Something wrong?" "make doctor"
+	@printf '  %-28s %s\n\n' "Stop" "make stop"
+
+stop: dev-down ## Stop the dev sandbox (keeps logins and data)
+logs: dev-log ## Follow the dev sandbox logs (Ctrl-C stops following, not the sandbox)
 
 dev-down: ## Stop the dev sandbox (keeps volumes)
 	@rm -f $(DEV_START_MARKER)
@@ -431,22 +480,38 @@ claude-auto: dev-claude-auto
 codex: dev-codex
 codex-auto: dev-codex-auto
 
-dev-shell: preflight check-image ## Open a shell inside the dev sandbox
-	@$(COMPOSE_UP) exec dev bash || $(COMPOSE_UP) run --rm dev bash
+# Starts a stopped sandbox for the targets that work inside it (the agents,
+# the shell), WITHOUT --force-recreate: a running sandbox is left alone, so an
+# agent already working in it keeps its session.
+#
+# The start marker is touched first, as `dev-up` does. Without it the
+# entrypoint only sleeps, and the app never starts: `make claude` on a stopped
+# sandbox used to leave the app port unanswered (found in a project built from
+# this template). The token is resolved once, for the same reason as `dev-up`.
+ensure-up:
+	@if [ -z "$$($(COMPOSE_UP) ps -q dev 2>/dev/null)" ]; then \
+	  echo "[sandbox] starting the dev sandbox..."; \
+	  marker="$(DEV_START_MARKER)"; mkdir -p "$$(dirname "$$marker")" && touch "$$marker"; \
+	  token="$$(scripts/resolve-gh-token.sh 2>/dev/null)"; \
+	  GH_TOKEN="$$token" GITHUB_TOKEN="$$token" $(COMPOSE_UP) up -d dev; fi
+
+# No fallback: `exec … || run --rm …` started a SECOND container whenever the
+# shell merely exited non-zero (the last command failed), and that container
+# had none of the running one's state.
+dev-shell: preflight check-image ensure-up ## Open a shell inside the dev sandbox
+	@tty="-T"; if [ -t 0 ]; then tty="-it"; fi; \
+	 $(COMPOSE_UP) exec $$tty dev bash
 
 # One recipe for every agent; the targets below only choose AGENT_CMD (a
 # target-specific variable, which make passes down to this prerequisite).
 #
-# The sandbox is started if it is not running, WITHOUT --force-recreate: a
-# running sandbox is left alone, so an agent already working in it keeps its
-# session. The agent's exit status is the recipe's — no fallback re-runs it in
-# another shell when it exits non-zero.
-dev-agent: preflight check-image
+# The sandbox is started by `ensure-up` if it is not running (see there). The
+# agent's exit status is the recipe's — no fallback re-runs it in another shell
+# when it exits non-zero. The AGENT_CMD guard runs before anything starts.
+dev-agent-guard:
 	@test -n "$(AGENT_CMD)" || { echo "ERROR: run an agent target (make opencode, make claude-auto, ...), not dev-agent." >&2; exit 1; }
-	@if [ -z "$$($(COMPOSE_UP) ps -q dev 2>/dev/null)" ]; then \
-	  echo "[agent] starting the dev sandbox..."; \
-	  token="$$(scripts/resolve-gh-token.sh 2>/dev/null)"; \
-	  GH_TOKEN="$$token" GITHUB_TOKEN="$$token" $(COMPOSE_UP) up -d dev; fi
+
+dev-agent: dev-agent-guard preflight check-image ensure-up
 	@bin="$(firstword $(AGENT_CMD))"; \
 	 tty="-T"; if [ -t 0 ]; then tty="-it"; fi; \
 	 $(COMPOSE_UP) exec $$tty dev zsh -lc "cd /workspace && if ! command -v $$bin >/dev/null; then echo \"ERROR: $$bin is not installed in this image — add it to SANDBOX_AGENTS in the Dockerfile, then make dev-build.\" >&2; exit 127; fi; exec $(AGENT_CMD) $(AGENT_ARGS)"
@@ -467,7 +532,7 @@ dev-codex-auto: dev-agent ## Run Codex with no approval prompts inside the dev s
 # --- Goals that name no target -----------------------------------------------
 # A goal that matches no rule is a typo, and a typo that exits 0 is the worst
 # kind: the caller reads it as success and goes on to debug state that never
-# changed. eznit's `make dev-restart` was exactly that (#104) — the target did
+# changed. A project's `make dev-restart` was exactly that — the target did
 # not exist, and nothing said so.
 #
 # A project that adds a target taking arguments through extra goals (the

@@ -47,7 +47,8 @@ engineering-workflow/
 ├── CLAUDE.md                 # Claude Code entry point — imports AGENTS.md and the instructions
 ├── .claude/settings.json     # Claude Code secret-file deny list (mirrors opencode.json)
 ├── WORKFLOW_PROMPT.md        # Core 6-phase methodology
-├── README.md                 # Usage documentation
+├── README.md                 # Usage documentation (global English)
+├── README.pt-BR.md           # The same, in Brazilian Portuguese
 ├── CONTRIBUTING.md           # Issue / PR / "help without writing code" rules
 ├── ROADMAP.md                # Milestone tracking
 ├── Makefile                  # `make check` / `dev` / `clean`
@@ -74,6 +75,7 @@ engineering-workflow/
 │   ├── opencode.json.template
 │   ├── CLAUDE.md.template + .claude/settings.json.template
 │   ├── Makefile.template
+│   ├── README.md.template + README.pt-BR.md.template  # reader-first README, global English + Brazilian Portuguese
 │   ├── WORKFLOW_PROMPT.dev.md.template   # development-mode workflow prompt (8 phases)
 │   ├── .opencode/
 │   │   ├── agents/           # build, plan, reviewer, backend, frontend, visual, tester
@@ -91,6 +93,7 @@ engineering-workflow/
 │   ├── scripts/              # resolve-gh-token.sh, dev-sandbox helpers (dev-entrypoint, open-in-sandbox, ensure-sandbox-running, setup-host-tools, dev-sandbox-rc), dev-up.py + dev-up.ps1 (native Windows), PATH installers (add_to_path.sh, add_to_path.ps1), release-notes.sh, masked-env (the empty file the sandbox mounts over `.env`)
 │   ├── docs/wiki/            # wiki sources (Home, _Sidebar, Verifying-claims)
 │   ├── CONTRIBUTING.md.template
+│   ├── SECURITY.md.template  # private vulnerability reporting for the project
 │   ├── .gitignore.template
 │   ├── dependabot.yml.template
 │   ├── LICENSE.template      # proprietary (all rights reserved) — the project's own license
@@ -167,6 +170,7 @@ Runs `scripts/validate.py`, which asserts:
 | README template is reader-first with a valid TOC | `templates/README.md.template` carries the required sections in reader-first order (About and How to use before How to develop), a Table of contents whose links all resolve to headings, and the GitHub-repository-URL placeholder — the four finished projects drifted on exactly these (wrong section order, dead anchors, no repository link) |
 | documented archetypes match shipped files | The `archetypes (...)` list in `README.md` and `AGENTS.md`, and the archetype entries in `GENERIC_TEMPLATES`, name exactly the files under `templates/archetypes/` — the docs had drifted to three names, one of which never existed, while eight files shipped, and nothing compared the list to the directory |
 | shipped workflows trigger by class: CI on release PRs, release on tags only | `ci*.yml*` templates trigger on `pull_request:` targeting `main` plus `workflow_dispatch:`, and never on `push:` — a push trigger runs CI on every feature branch of every project that copies the template, contradicting the release-only model, and the run is real so nothing reads as broken. `release*.yml*` templates are the one exception: they trigger on `push:` scoped to `tags: ['v*']` and must never carry a `branches:` filter, because that is what publishes the binaries |
+| third-party actions are pinned to a commit SHA | Every `uses:` in `.github/workflows/` and the workflow templates that is not GitHub's own `actions/*` or a local `./` action names a 40-character commit SHA with a `# vX.Y.Z` comment — a tag is mutable, so whoever controls a third-party action can move it to new code that runs with the repository's token; pinning also fixed `astral-sh/setup-uv@v10`, a tag that never existed, which broke the Python CI of every project that copied it |
 | shipped workflows declare a permissions block | Every shipped workflow carries a top-level `permissions:` — without one it inherits the repository's default token, broader than any job here needs, and GitHub does not require the declaration so nothing fails when it is dropped |
 | workflow jobs declare a name | Every job in shipped workflows has an explicit `name:` — GitHub status checks match job names (not job ids), so a required check like `CI (Go)` blocks forever if the job is only named `go` |
 | CONTRIBUTING ships in both tiers | `CONTRIBUTING.md` and `templates/CONTRIBUTING.md.template` exist and the template README links to it — the "send code" and "help without writing code" rules are shipped to every project |
@@ -191,6 +195,9 @@ Runs `scripts/validate.py`, which asserts:
 | the sandbox hides the secrets file from every agent | `docker-compose.yml.template` mounts the empty `templates/scripts/masked-env` read-only over `/workspace/.env`, and `preflight` (and the launcher's) runs `check-secrets` — driven in a scratch directory, it passes `./.env` and `*.env.example`, refuses `.env.local`, `.envrc` and a nested `.env`, and the launcher's `secret_files()` agrees; the entry points create the `.env` target, and `make setup` fills that empty placeholder — Codex has no file deny list and a deny list only matches strings, so before this `make codex-auto` could read every key in `.env` |
 | dev-up does not rebuild and dev-restart exists | `templates/Makefile.template`'s `dev-up` carries no `--build` and touches the entrypoint's start marker, `dev-down` uses `$(COMPOSE_UP)`, `dev-restart` runs `dev-down` then `dev-up` through `$(MAKE)`, and a `%:` catch-all fails an unknown goal — a start that rebuilds is a rebuild command wearing a start's name (eznit #103), and a run that exits 0 without doing anything sends the caller to debug state that never changed (eznit #104). `dev-up.py.template` is held to the same rule because native Windows has no Makefile |
 | README template documents per-platform commands | `templates/README.md.template` names WSL2, the `dev-up.py` launcher, the OS-independent `docker compose up` path, and the `git reset --hard` CRLF remedy, with a Troubleshooting TOC entry — without it a Windows or macOS reader follows the POSIX quick start, hits a `make` error, and has no documented alternative |
+| sandbox starts cleanly: Codex package, app with every start, Docker checked | `templates/Dockerfile.template` installs Codex from its npm package (a pinned, SHASUMS-checked Node.js when the base has no npm), `preflight` depends on `check-docker`, and `dev-agent`/`dev-shell` start a stopped sandbox through `ensure-up`, which touches the start marker before `up -d`; driven against a fake `docker`, `make check-docker` and the launcher refuse a stopped daemon or a missing Compose by name, and the launcher's `claude` on a stopped sandbox creates the marker — the bare Codex executable signs in and then cannot start its server, an agent started without the marker leaves the app port silent, and a closed Docker Desktop fails with a socket error that names neither (all three found in projects built from these templates) |
+| first run is one command, with the same names on every host | `templates/Makefile.template` has `start` (depending on `setup`, `preflight`, `check-image`, `ensure-up`; no log stream, no re-create), `stop`/`logs` aliases, and a `make help` that leads with a "Start here" block; the launcher offers every command that block names plus `setup` and `reset`; driven against a fake `docker`, the launcher's `setup` fills the empty `.env` mask target owner-only and never overwrites a filled one, and its `start` returns with the next commands and the app URL — a first run used to be three commands in the right order across two terminals, `dev-up` ended on a log stream that looked like a hang, and a README command missing from the launcher does not exist on native Windows |
+| README ships in global English and Brazilian Portuguese | `README.md`/`README.pt-BR.md` and `templates/README.md.template`/`templates/README.pt-BR.md.template` exist, each file's first visible line links the other language, every in-page `#anchor` resolves to a heading by GitHub's own slug rule (emoji dropped, its variation selector kept), and the library pair has the same number of `##` sections — projects built from the library added a translation on their own, and a translation that silently loses a section or a link misleads every reader who does not read English |
 | branch gate enforces the documented branch model | `templates/.github/workflows/branch-gate.yml.template` accepts every branch type `AGENTS.md` documents, requires the issue number in the branch name, and lets `dev` target `main` — the release pull request's head branch *is* `dev`, so a gate demanding a `release/` prefix blocks the library's own release flow, and a port of the reference project's `feature\|fix\|hotfix` regex rejects every `feat/` branch the library documents |
 | Apache license template is complete | `templates/LICENSE-APACHE.template` carries all nine sections, the `END OF TERMS AND CONDITIONS` marker, and the appendix with a filled copyright line — a copy truncated after section 9 still opens and reads complete, and what it drops is the appendix, which is where the attribution boilerplate lives |
 | license templates ship their attribution | `templates/NOTICE.template` ships beside `templates/LICENSE-APACHE.template` and names the Apache License, Version 2.0 — Apache-2.0 section 4 requires the attribution to travel with the distribution, and the NOTICE is the small file that ends up in the release archive while the long license text does not |
@@ -243,7 +250,7 @@ The AI agent runs at the workspace root, on the host (this repository has no san
 
 ## Key Conventions
 
-- **Assignee**: `fiwon123` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
+- **Assignee**: `felipeinoue0` — `workflow.md` tells agents to read `ASSIGNEE` from here before assigning issues and PRs
 - **Two-tier branch model**: `main` (release only) ← `dev` (integration) ← feature branches
 - **Issue-first workflow**: No code without an issue — open/organize, create branch, build, test, PR
 - **Conventional commits**: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `ci:`

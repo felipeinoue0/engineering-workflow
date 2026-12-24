@@ -146,6 +146,8 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     ],
     "templates/PROJECT_CONTEXT.md.template": ["<project-name>", "<github-repo-url>", "<backend-directory>", "<frontend-directory>"],
     "templates/README.md.template": ["<project-name>", "<github-repo-url>", "<license>", "<license-name>"],
+    "templates/README.pt-BR.md.template": ["<project-name>", "<github-repo-url>", "<license>", "<license-name>"],
+    "templates/SECURITY.md.template": ["<github-repo-url>"],
     "templates/opencode.json.template": ["<backend-directory>", "<frontend-directory>"],
     "templates/.github/workflows/ci.yml.template": [
         "<backend-directory>",
@@ -177,7 +179,7 @@ EXPECTED_TEMPLATE_PLACEHOLDERS = {
     "templates/.github/workflows/release.go-gui.yml.template": ["<component-directory>", "<project-name>"],
     "templates/mise.toml.template": ["<stack-tool>", "<stack-version>"],
     "templates/scripts/dev-entrypoint.sh.template": ["<dev-command>", "<dev-description>", "<start-marker>", "<start-file>"],
-    "templates/scripts/dev-up.py.template": ["<start-marker>"],
+    "templates/scripts/dev-up.py.template": ["<start-marker>", "<host-port>"],
     "templates/scripts/dev-sandbox-rc.sh.template": ["<project-name>"],
     "templates/WORKFLOW_PROMPT.dev.md.template": ["<type>", "<issue-number>", "<slug>", "<description>", "<pr-number>"],
     "templates/.github/workflows/branch-gate.yml.template": ["<type>", "<issue-number>", "<slug>"],
@@ -668,7 +670,7 @@ def check_instruction_templates_share_placeholders() -> list[str]:
     mention of a correctly-named one.
 
     Scoped to the instruction-file pair. `AGENTS.md` and its template
-    legitimately differ here -- one holds real values (`fiwon123`), the other
+    legitimately differ here -- one holds real values (`felipeinoue0`), the other
     holds placeholders (`<your-github-username>`) -- which is the same
     asymmetry that makes section-size parity inapplicable to that pair (#29).
     Requiring them to match would force a project placeholder into a reference
@@ -3056,7 +3058,7 @@ def check_sandbox_rc_title_needs_a_terminal() -> list[str]:
 
     That guard is one line in two shell dialects (zsh and bash each define
     `__sandbox_set_title`), nothing else would notice it going missing, and it
-    did go missing until `rat-puzzle-coop` #6 hit it.
+    did go missing until a project built from the library hit it.
     """
     rel = "templates/scripts/dev-sandbox-rc.sh.template"
     path = ROOT / rel
@@ -5320,6 +5322,377 @@ def check_contributing_ships() -> list[str]:
             failures.append(f"{rel}: should link to CONTRIBUTING")
     return failures
 
+def check_sandbox_starts_cleanly() -> list[str]:
+    """Three bugs every project built from the sandbox hit, held shut.
+
+    - Codex from its npm package. The release tarball's single executable signs
+      in, but `make codex-auto` then exits: the background server needs the
+      rest of the package (`codex-code-mode-host`, the bundled `rg`, the package
+      root the npm launcher passes in).
+    - A stopped sandbox started for an agent or a shell gets the start marker,
+      or the entrypoint only sleeps and the app port never answers.
+    - Docker missing or not running stops the start with a message that names
+      Docker, before a compose call fails with a socket error that does not.
+
+    The launcher and `make check-docker` are driven against a fake `docker`;
+    the Dockerfile and the Makefile's start paths are read.
+    """
+    failures: list[str] = []
+    dockerfile_rel = "templates/Dockerfile.template"
+    makefile_rel = "templates/Makefile.template"
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    for rel in (dockerfile_rel, makefile_rel, launcher_rel):
+        if not (ROOT / rel).exists():
+            failures.append(f"{rel}: missing")
+    if failures:
+        return failures
+
+    dockerfile = (ROOT / dockerfile_rel).read_text()
+    if 'npm install --global --include=optional "@openai/codex@${CODEX_VERSION}"' not in dockerfile:
+        failures.append(
+            f"{dockerfile_rel}: Codex is not installed from its npm package "
+            "(`npm install --global --include=optional \"@openai/codex@${CODEX_VERSION}\"`) — "
+            "the bare executable signs in and then cannot start its background server"
+        )
+    if re.search(r"codex-\$\{CODEX_ARCH\}-unknown-linux-musl", dockerfile):
+        failures.append(f"{dockerfile_rel}: still downloads the bare Codex release executable")
+    if not re.search(r"^ARG NODE_VERSION=\d+\.\d+\.\d+$", dockerfile, re.M):
+        failures.append(f"{dockerfile_rel}: no pinned `ARG NODE_VERSION=X.Y.Z` for images without npm")
+    if "SHASUMS256.txt" not in dockerfile or "sha256sum -c" not in dockerfile:
+        failures.append(f"{dockerfile_rel}: the Node.js download is not checked against SHASUMS256.txt")
+
+    lines = (ROOT / makefile_rel).read_text().splitlines()
+
+    def header(target: str) -> str | None:
+        return next((line for line in lines if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), None)
+
+    def recipe(target: str) -> str:
+        start = next((i for i, line in enumerate(lines) if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), None)
+        if start is None:
+            return ""
+        body: list[str] = []
+        for line in lines[start + 1:]:
+            if line.startswith("\t"):
+                body.append(line)
+            elif line.strip() and not line.startswith("#"):
+                break
+        return "\n".join(body)
+
+    preflight = header("preflight") or ""
+    if "check-docker" not in preflight.split(":", 1)[-1].split():
+        failures.append(f"{makefile_rel}: `preflight` does not depend on `check-docker`")
+    ensure = recipe("ensure-up")
+    if not ensure:
+        failures.append(f"{makefile_rel}: no `ensure-up` target — agents and the shell cannot start the app")
+    else:
+        touch_at = ensure.find('touch "$$marker"')
+        up_at = ensure.find("up -d")
+        if touch_at < 0 or up_at < 0 or touch_at > up_at:
+            failures.append(f"{makefile_rel}: `ensure-up` does not touch the start marker before `up -d`")
+        if "--force-recreate" in ensure:
+            failures.append(f"{makefile_rel}: `ensure-up` re-creates the sandbox — a running agent would be killed")
+    for target in ("dev-agent", "dev-shell"):
+        head = header(target) or ""
+        if "ensure-up" not in head.split(":", 1)[-1].split():
+            failures.append(f"{makefile_rel}: `{target}` does not depend on `ensure-up`, so it starts the sandbox without the app")
+    if "|| $(COMPOSE_UP) run" in recipe("dev-shell"):
+        failures.append(f"{makefile_rel}: `dev-shell` falls back to `run`, starting a second container when the shell exits non-zero")
+
+    if os.name != "nt" and shutil.which("make") and shutil.which("sh"):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "Makefile").write_text("\n".join(lines) + "\n")
+            bindir = work / "bin"
+            bindir.mkdir()
+            for name, script, want in (
+                ("no daemon", '#!/bin/sh\ncase "$1" in info) exit 1 ;; esac\nexit 0\n', "not running"),
+                ("no compose", '#!/bin/sh\ncase "$1" in compose) exit 1 ;; esac\nexit 0\n', "Compose"),
+            ):
+                (bindir / "docker").write_text(script)
+                (bindir / "docker").chmod(0o755)
+                proc = subprocess.run(
+                    ["make", "-s", "check-docker"], cwd=work, capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"},
+                )
+                if proc.returncode == 0 or want not in proc.stderr:
+                    failures.append(
+                        f"{makefile_rel}: `make check-docker` with {name} exited {proc.returncode} "
+                        f"without saying {want!r}: {proc.stderr.strip()[:120]}"
+                    )
+
+    launcher = (ROOT / launcher_rel).read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(launcher.replace("<start-marker>", ".dev/start"))
+        bindir = work / "bin"
+        bindir.mkdir()
+        record = work / "docker-argv.txt"
+        fake = bindir / "docker"
+
+        def drive(script: str, command: str) -> subprocess.CompletedProcess[str]:
+            fake.write_text(script)
+            fake.chmod(0o755)
+            if record.exists():
+                record.unlink()
+            try:
+                return subprocess.run(
+                    [sys.executable, "scripts/dev-up.py", command], cwd=work,
+                    env={"PATH": f"{bindir}{os.pathsep}{os.path.dirname(sys.executable)}", "HOME": str(work)},
+                    capture_output=True, text=True, timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                # A launcher that ignores the stopped daemon waits for a
+                # sandbox that never comes up; that wait is the failure.
+                return subprocess.CompletedProcess([command], 124, "", "timed out waiting for the sandbox")
+
+        log_line = f'printf "%s\\n" "$*" >> "{record}"\n'
+        # The daemon is down: the launcher must stop before any compose call.
+        down = drive("#!/bin/sh\n" + log_line + 'case "$1" in info) exit 1 ;; esac\nexit 0\n', "claude")
+        calls = record.read_text().splitlines() if record.exists() else []
+        if down.returncode == 0 or "not running" not in down.stderr:
+            failures.append(f"{launcher_rel}: with Docker not running, `claude` did not stop with a message saying so")
+        if any(line.startswith("compose") and " up " in f" {line} " for line in calls):
+            failures.append(f"{launcher_rel}: with Docker not running, the launcher still called `compose up`")
+
+        # A stopped sandbox: `exited` until an `up` is recorded, then `running`.
+        stopped = (
+            "#!/bin/sh\n" + log_line
+            + 'case "$*" in\n'
+            + '  *"{{"[A-Za-z]*) echo "template parsing error" >&2; exit 1 ;;\n'
+            # Shell builtins only: the launcher runs with PATH = this folder
+            # + Python's, and on a CI runner Python's folder has no `grep`.
+            + f'  *"{{{{.State}}}}"*) state=exited; while read -r line; do case "$line" in *" up "*) state=running ;; esac; done < "{record}"; echo "$state" ;;\n'
+            + "esac\nexit 0\n"
+        )
+        started = drive(stopped, "claude")
+        if started.returncode != 0:
+            failures.append(f"{launcher_rel}: `claude` on a stopped sandbox failed: {started.stderr.strip()[:160]}")
+        elif not (work / ".dev" / "start").exists():
+            failures.append(
+                f"{launcher_rel}: `claude` started a stopped sandbox without the start marker — "
+                "the entrypoint sleeps and the app never starts"
+            )
+    return failures
+
+
+def check_first_run_is_one_command() -> list[str]:
+    """A new developer starts with ONE command, on every host, with the same names.
+
+    `make start` (and the launcher's `start`) creates `.env` once, checks
+    Docker, builds a missing image, starts the sandbox in the background and
+    prints the next commands. Before it, a first run was three commands in the
+    right order across two terminals, and `dev-up` ended on a log stream that
+    looked like a hang. The launcher must offer every command the Makefile's
+    "Start here" block names, or the README's commands do not exist on native
+    Windows. The launcher's `setup` and `start` are driven for real against a
+    fake `docker`.
+    """
+    failures: list[str] = []
+    makefile_rel = "templates/Makefile.template"
+    launcher_rel = "templates/scripts/dev-up.py.template"
+    makefile = (ROOT / makefile_rel).read_text()
+    lines = makefile.splitlines()
+
+    def header(target: str) -> str:
+        return next((line for line in lines if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), "")
+
+    def recipe(target: str) -> str:
+        start = next((i for i, line in enumerate(lines) if re.match(rf"^{re.escape(target)}\s*:(?!=)", line)), None)
+        if start is None:
+            return ""
+        body: list[str] = []
+        for line in lines[start + 1:]:
+            if line.startswith("\t"):
+                body.append(line)
+            elif line.strip() and not line.startswith("#"):
+                break
+        return "\n".join(body)
+
+    start_head = header("start")
+    if not start_head:
+        failures.append(f"{makefile_rel}: no `start` target — a first run is several commands in the right order")
+    else:
+        prereqs = start_head.split("##")[0].split(":", 1)[-1].split()
+        for need in ("setup", "preflight", "check-image", "ensure-up"):
+            if need not in prereqs:
+                failures.append(f"{makefile_rel}: `start` does not depend on `{need}`")
+        if "##" not in start_head:
+            failures.append(f"{makefile_rel}: `start` has no `##` help text, so `make help` hides it")
+        if "logs -f" in recipe("start") or "--force-recreate" in recipe("start"):
+            failures.append(f"{makefile_rel}: `start` streams logs or re-creates the sandbox — it must return, and leave a running agent alone")
+    for alias, target in (("stop", "dev-down"), ("logs", "dev-log")):
+        if target not in header(alias).split("##")[0].split(":", 1)[-1].split():
+            failures.append(f"{makefile_rel}: `{alias}` is not an alias of `{target}`")
+    help_block = recipe("help")
+    advertised = sorted(set(re.findall(r'"make ([a-z][a-z-]*)"', help_block)))
+    if "start" not in advertised:
+        failures.append(f"{makefile_rel}: `make help` does not lead with `make start`")
+
+    launcher = (ROOT / launcher_rel).read_text()
+    table = re.search(r"^COMMANDS = \{(.*?)^\}", launcher, re.M | re.S)
+    names = set(re.findall(r'"([a-z-]+)":', table.group(1))) if table else set()
+    agent_names = {f"{a}{suffix}" for a in AGENT_NAMES for suffix in ("", "-auto", "-upgrade")} | {"agents-upgrade"}
+    for command in advertised + ["setup", "reset"]:
+        if command not in names and command not in agent_names:
+            failures.append(f"{launcher_rel}: no `{command}` command, though the Makefile offers `make {command}` — native Windows cannot run it")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "scripts").mkdir()
+        (work / "scripts" / "dev-up.py").write_text(
+            launcher.replace("<start-marker>", ".dev/start").replace("<host-port>", "8080")
+        )
+        bindir = work / "bin"
+        bindir.mkdir()
+        record = work / "docker-argv.txt"
+        (bindir / "docker").write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{record}"\n'
+            'case "$*" in\n'
+            '  *"{{"[A-Za-z]*) echo "template parsing error" >&2; exit 1 ;;\n'
+            '  *"{{.State}}"*) echo running ;;\n'
+            "esac\nexit 0\n"
+        )
+        (bindir / "docker").chmod(0o755)
+        (work / ".env.example").write_text("API_KEY=<placeholder>\n")
+
+        def run(command: str) -> subprocess.CompletedProcess[str]:
+            try:
+                return subprocess.run(
+                    [sys.executable, "scripts/dev-up.py", command], cwd=work,
+                    env={"PATH": f"{bindir}{os.pathsep}{os.path.dirname(sys.executable)}", "HOME": str(work)},
+                    capture_output=True, text=True, timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                return subprocess.CompletedProcess([command], 124, "", "timed out")
+
+        env_file = work / ".env"
+        env_file.write_text("")  # the empty mask target the entry points create
+        first = run("setup")
+        if first.returncode != 0 or env_file.read_text() != "API_KEY=<placeholder>\n":
+            failures.append(f"{launcher_rel}: `setup` did not fill the empty .env from .env.example: {first.stderr.strip()[:120]}")
+        elif os.name != "nt" and env_file.stat().st_mode & 0o077:
+            failures.append(f"{launcher_rel}: `setup` created .env readable by others — it holds secrets (want 600)")
+        env_file.write_text("API_KEY=real-value\n")
+        run("setup")
+        if env_file.read_text() != "API_KEY=real-value\n":
+            failures.append(f"{launcher_rel}: a second `setup` overwrote a filled-in .env")
+
+        if record.exists():
+            record.unlink()
+        started = run("start")
+        calls = record.read_text().splitlines() if record.exists() else []
+        if started.returncode != 0:
+            failures.append(f"{launcher_rel}: `start` failed against a running fake sandbox: {started.stderr.strip()[:160]}")
+        else:
+            if "claude-auto" not in started.stdout or "http://localhost:8080" not in started.stdout:
+                failures.append(f"{launcher_rel}: `start` does not print the next commands and the app URL")
+            if any("logs" in line and "-f" in line.split() for line in calls):
+                failures.append(f"{launcher_rel}: `start` streams logs — it must return")
+            if any("--force-recreate" in line for line in calls):
+                failures.append(f"{launcher_rel}: `start` re-created a running sandbox — an agent working in it would be killed")
+    return failures
+
+
+def _github_anchor(text: str) -> str:
+    """GitHub's heading anchor, exactly: lowercase, keep letters, marks,
+    numbers, `_`, spaces and hyphens, then each space becomes a hyphen. An
+    emoji is dropped but its variation selector (a mark) is kept, which is why
+    `## 🛠️ Every day` links as `#️-every-day`, and leading hyphens stay."""
+    import unicodedata
+
+    kept = "".join(
+        ch for ch in text.strip().lower()
+        if ch in " -_" or unicodedata.category(ch)[0] in "LMN"
+    )
+    return kept.replace(" ", "-")
+
+
+def check_readme_ships_in_both_languages() -> list[str]:
+    """README in global English and Brazilian Portuguese, for the library and the template.
+
+    Projects built from this library added a pt-BR README on their own; the
+    template now ships one. Each pair links both ways from the top, so a reader
+    who lands on either finds the other. The library's own pair keeps the same
+    sections, so a section added in one language cannot silently miss the
+    other, and every Table-of-contents link resolves to a heading — a dead
+    anchor in the translation is invisible to whoever only reads English.
+    """
+    failures: list[str] = []
+    pairs = (
+        ("README.md", "README.pt-BR.md", True),
+        ("templates/README.md.template", "templates/README.pt-BR.md.template", False),
+    )
+    for en_rel, pt_rel, same_sections in pairs:
+        texts: dict[str, str] = {}
+        for rel in (en_rel, pt_rel):
+            path = ROOT / rel
+            if not path.exists():
+                failures.append(f"{rel}: missing — the README must ship in global English and Brazilian Portuguese")
+            else:
+                texts[rel] = path.read_text()
+        if len(texts) != 2:
+            continue
+        # The switcher is the first visible line (after the template's strip-me comment).
+        for rel, other in ((en_rel, "README.pt-BR.md"), (pt_rel, "README.md")):
+            visible = re.sub(r"<!--.*?-->", "", texts[rel], flags=re.S).lstrip()
+            first = visible.splitlines()[0] if visible else ""
+            if f'href="{other}"' not in first:
+                failures.append(f"{rel}: the first line does not link {other} — the language switcher is missing")
+        for rel, text in texts.items():
+            body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+            body = re.sub(r"```.*?```", "", body, flags=re.S)
+            anchors = {_github_anchor(h) for h in re.findall(r"^#{2,4} (.+)$", body, re.M)}
+            for target in re.findall(r"\]\(#([^)]+)\)", body):
+                if target not in anchors:
+                    failures.append(f"{rel}: link #{target} matches no heading")
+        if same_sections:
+            counts = {rel: len(re.findall(r"^## ", re.sub(r"```.*?```", "", t, flags=re.S), re.M)) for rel, t in texts.items()}
+            if counts[en_rel] != counts[pt_rel]:
+                failures.append(
+                    f"{pt_rel}: {counts[pt_rel]} sections, {en_rel} has {counts[en_rel]} — "
+                    "the translation is missing or adding a section; update both in one pull request"
+                )
+    return failures
+
+
+def check_third_party_actions_pinned_to_sha() -> list[str]:
+    """Every third-party action a workflow uses is pinned to a full commit SHA.
+
+    A tag is mutable: whoever controls a third-party action's repository can
+    move `@v2` to new code, and every workflow naming it runs that code with
+    the repository's token — the shape of real supply-chain attacks on GitHub
+    Actions. A 40-character SHA cannot move. GitHub's own `actions/*` and
+    local `./` actions are exempt. Pinning also fixed a real break: setup-uv
+    publishes no `v10` major tag, so `astral-sh/setup-uv@v10` failed to
+    resolve in every project that copied the Python CI template.
+    """
+    failures: list[str] = []
+    files = sorted(
+        list((ROOT / ".github/workflows").glob("*.yml"))
+        + list((ROOT / "templates/.github/workflows").glob("*.template"))
+    )
+    for path in files:
+        rel = path.relative_to(ROOT).as_posix()
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            match = re.match(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", line)
+            if not match:
+                continue
+            ref = match.group(1)
+            if ref.startswith(("./", "actions/", "docker://")):
+                continue
+            _, _, version = ref.partition("@")
+            if not re.fullmatch(r"[0-9a-f]{40}", version):
+                failures.append(
+                    f"{rel}:{number}: `{ref}` is a third-party action on a mutable ref — "
+                    "pin it to a full commit SHA with the version in a comment"
+                )
+            elif "#" not in line:
+                failures.append(f"{rel}:{number}: `{ref}` has no `# vX.Y.Z` comment naming the pinned version")
+    return failures
+
+
 CHECKS = [
     ("JSON configs parse strictly", check_json_parses),
     ("reference files have no project placeholders", check_reference_files_are_clean),
@@ -5335,6 +5708,7 @@ CHECKS = [
     ("shipped CI installs from lockfiles", check_ci_template_uses_locked_installs),
     ("shipped CI optional blocks are valid", check_ci_template_optional_blocks_are_valid),
     ("shipped workflows trigger by class: CI on release PRs, release on tags only", check_shipped_workflows_trigger_by_class),
+    ("third-party actions are pinned to a commit SHA", check_third_party_actions_pinned_to_sha),
     ("shipped workflows declare a permissions block", check_shipped_workflows_declare_permissions),
     ("workflow jobs declare a name", check_workflow_jobs_declare_a_name),
     ("CONTRIBUTING ships in both tiers", check_contributing_ships),
@@ -5384,6 +5758,9 @@ CHECKS = [
     ("the sandbox hides the secrets file from every agent", check_sandbox_hides_the_secrets_file),
     ("dev-up does not rebuild and dev-restart exists", check_dev_up_does_not_rebuild),
     ("README template documents per-platform commands", check_readme_documents_platforms),
+    ("sandbox starts cleanly: Codex package, app with every start, Docker checked", check_sandbox_starts_cleanly),
+    ("first run is one command, with the same names on every host", check_first_run_is_one_command),
+    ("README ships in global English and Brazilian Portuguese", check_readme_ships_in_both_languages),
 
     ("release workflow publishes tagged builds with checksums", check_release_workflow_publishes_tagged_builds),
     ("go component ships a multiplatform release target", check_go_component_ships_a_release_pipeline),

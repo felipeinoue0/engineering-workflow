@@ -73,7 +73,7 @@ vuln: ## Scan for reachable dependency vulnerabilities (needs network)
 # single-component CLI; override it (APP_NAME=mytool) when it is not.
 APP_NAME ?= $(notdir $(CURDIR))
 
-# Optional short alias shipped next to the binary (e.g. `cr` for `crower`).
+# Optional short alias shipped next to the binary (e.g. `mt` for `mytool`).
 # Empty means no alias is produced.
 APP_NAME_SHORT ?=
 

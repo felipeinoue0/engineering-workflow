@@ -31,6 +31,8 @@ ARG SANDBOX_AGENTS="opencode claude codex"
 ARG OPENCODE_VERSION=2.2.7
 ARG CLAUDE_CODE_VERSION=2.1.325
 ARG CODEX_VERSION=0.167.0
+# Node.js for the Codex npm package, used only when the base image has no npm.
+ARG NODE_VERSION=26.15.1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -140,19 +142,39 @@ RUN mkdir -p /home/devuser/.cache \
          /home/devuser/.cache /home/devuser/.config /home/devuser/.local \
          /home/devuser/.claude /home/devuser/.codex /go/pkg/mod
 
-# Codex is one static binary, installed system-wide as root. Every installer
-# below downloads to a FILE first and runs it second: `curl … | bash` runs an
-# empty script when the download fails, and the layer "succeeds" with no agent.
+# Codex is installed from its official npm package, system-wide as root. The
+# release tarball's single `codex` executable is NOT enough: sign-in works, but
+# `make codex-auto` then exits because the background server cannot find the
+# rest of the package (`codex-code-mode-host`, its bundled `rg` and `bwrap`,
+# and the package root the npm launcher passes in). Five projects built from
+# this template hit it; the npm package is the install that works.
+#
+# An image without npm (a Python or Go base) gets a pinned Node.js first, from
+# nodejs.org, checked against the release's SHASUMS256.txt. A Node base image
+# already has npm and skips that step. `libatomic1` is a runtime library
+# Node.js links against that slim Debian images leave out ("error while
+# loading shared libraries: libatomic.so.1"). Every installer below downloads to a
+# FILE first and runs it second: `curl … | bash` runs an empty script when the
+# download fails, and the layer "succeeds" with no agent.
 RUN case " ${SANDBOX_AGENTS} " in *" codex "*) \
-      case "${TARGETARCH:-$(uname -m)}" in \
-        amd64|x86_64) CODEX_ARCH=x86_64 ;; \
-        arm64|aarch64) CODEX_ARCH=aarch64 ;; \
-        *) echo "Unsupported architecture for codex: ${TARGETARCH:-$(uname -m)}" >&2; exit 1 ;; \
-      esac \
-      && curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-${CODEX_ARCH}-unknown-linux-musl.tar.gz" -o /tmp/codex.tar.gz \
-      && tar -xzf /tmp/codex.tar.gz -C /tmp \
-      && install -m 0755 "/tmp/codex-${CODEX_ARCH}-unknown-linux-musl" /usr/local/bin/codex \
-      && rm -f /tmp/codex.tar.gz "/tmp/codex-${CODEX_ARCH}-unknown-linux-musl" \
+      if ! command -v npm >/dev/null 2>&1; then \
+        apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+        && rm -rf /var/lib/apt/lists/* \
+        && case "${TARGETARCH:-$(uname -m)}" in \
+          amd64|x86_64) NODE_ARCH=x64 ;; \
+          arm64|aarch64) NODE_ARCH=arm64 ;; \
+          *) echo "Unsupported architecture for Node.js: ${TARGETARCH:-$(uname -m)}" >&2; exit 1 ;; \
+        esac \
+        && node_tar="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.gz" \
+        && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${node_tar}" -o "/tmp/${node_tar}" \
+        && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" -o /tmp/node-shasums.txt \
+        && (cd /tmp && grep " ${node_tar}\$" node-shasums.txt | sha256sum -c -) \
+        && tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1 --no-same-owner \
+        && rm -f "/tmp/${node_tar}" /tmp/node-shasums.txt \
+        && node --version; \
+      fi \
+      && npm install --global --include=optional "@openai/codex@${CODEX_VERSION}" \
+      && npm cache clean --force \
       && codex --version ;; \
     esac
 
@@ -223,7 +245,7 @@ WORKDIR /workspace
 # (IMAGE_INPUTS in the Makefile: this Dockerfile and every file it COPYs).
 # `dev-up` does not rebuild, so without this an edited Dockerfile — an agent
 # pin bump, a toolchain bump — keeps running the OLD image, and the failure
-# surfaces later as something else (eznit #322: `go.mod requires go >= X`
+# surfaces later as something else (a project built from this template: `go.mod requires go >= X`
 # inside the log stream). The entry points compare this label with the files
 # on disk and refuse a stale image by name. Declared last, so a new hash
 # re-runs only this metadata step, not the layers above.
